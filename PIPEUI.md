@@ -96,6 +96,18 @@ the CLI stops with `Could not locate finance_tools.config.json`. The Google Driv
 also exist: run Google Drive for Desktop and keep the shared drives available.
 
 ## 5. Start PipeUI
+The easy way: double-click **`PipeUI.command`** in the `finance-tools` folder in Finder. It
+opens a Terminal window, starts the server and opens PipeUI in your browser when it's ready.
+If PipeUI is already running, it only opens the browser. Keep the Terminal window open while
+you use the app. To stop the server, close the window and click **Terminate** when Terminal asks
+whether to terminate running processes (Cancel leaves PipeUI running). Drag the file to your Dock (right side, next
+to Downloads) to start PipeUI with one click.
+
+> The first time, macOS may say the file "can't be opened because it is from an unidentified
+> developer". This happens if you downloaded the repo as a zip. Right-click the file, choose
+> **Open**, then click **Open** again. After that, double-clicking works.
+
+Or from a terminal:
 ```text
 cd ~/Developer/finance-tools
 uv run finance-tools pipeui
@@ -105,8 +117,12 @@ Open **http://127.0.0.1:8000** in your browser. Keep the terminal open while you
 app. Press `Ctrl-C` in it to stop the server.
 
 ## 6. One-time setup of the BDX reports
-Do this once, with PipeUI running, in a **second** terminal. Each command can safely be run
-again: anything that's already set up is skipped.
+**The quicker way:** ask an analyst who already runs these reports for a setup file, and import
+it (see [step 10](#10-share-a-setup-with-another-analyst)). The setup file also carries the hand
+edits the commands below don't make, such as column rules and steps added in the Report Builder.
+
+Or set them up with the commands. Do this once, with PipeUI running, in a **second** terminal.
+Each command can safely be run again: anything that's already set up is skipped.
 
 1. Download the month's exports into `~/Downloads`. You need at least Endorsements, the STM
    Limits Report and the MPL Premium Breakdown. Load the Masterfile from Google Drive, not a
@@ -171,6 +187,30 @@ fields:
 uncomment the ones you need. Saving checks the keys (a typo is shown with the closest match) and
 the new text shows straight away. It is saved to `pipeui.help.yaml` in the `finance-tools` root.
 That file is committed, so the team shares the same wording. **Reset to defaults** deletes it.
+
+## 10. Share a setup with another analyst
+A setup file carries reports and the sources behind them: their prep steps, joins, column rules,
+sheet and control-file settings, and each report's steps and file name. It never carries loaded
+data, so it's small and safe to send on Slack or Drive.
+
+**To send one:** in the **Report Builder**, click **Export setup…**, tick the reports (or
+**Everything**) and click **Export setup**. To send a single report, select it and click
+**Export** next to Duplicate. Sources that a report joins (the Masterfile, Limits and so on)
+are included automatically. The file is saved to your downloads as `pipeui-setup-<name>-<date>.json`.
+
+**To import one:**
+1. Update your `finance-tools` folder (`git pull`), so you have the same functions as the sender.
+2. Start PipeUI, go to the **Report Builder** and click **Import setup…**, then pick the file.
+3. Check the preview. Each source, report and function set shows as **New**, **Already set up**
+   or **Different**. For anything different, pick **Keep mine** (the default), **Replace** or
+   **Import as copy**. Replacing a source keeps its loaded data and its other reports.
+   If the preview lists **Functions needed**, run `git pull` in `finance-tools` and click
+   **Rescan functions**.
+4. Click **Import**, then put the month's exports in your watch folder (usually
+   `~/Downloads`). They load into the imported sources like any other file.
+
+Importing the same file twice changes nothing. Back up `pipeui.db` first (step 8) if you're
+going to replace anything.
 
 ## Troubleshooting
 | Problem                                           | Fix                                                                                 |
