@@ -145,6 +145,12 @@ uv run finance-tools allianz-us-bdx check --month 2026-09
 ```
 The same works with `vantage-bdx` and `msig-aus-bdx`.
 
+### If a build feels slow
+After **Run** or **Build file** in the Report Builder, open **Took …s** under the buttons. It lists
+each phase (the source's prep, the report's steps, the file write) and every step inside it.
+"In workers" is time spent starting a separate Python process for a function and passing the data
+to and from it. The same summary is printed in the server terminal as a `[timing]` line.
+
 ## 8. Back up your database
 All of your reports, joins and loaded data live in `pipeui.db`. Copy it before any big change,
 such as a new carrier setup or a PipeUI update:
@@ -152,6 +158,19 @@ such as a new carrier setup or a PipeUI update:
 cp pipeui.db pipeui.db.2026-10-20-pre-<what>.bak
 ```
 To restore, stop the server and copy the backup back over `pipeui.db`.
+
+## 9. Change the ⓘ explainer text
+Every ⓘ in PipeUI reads its text from PipeUI's `help.yaml`. To change the wording, open
+**Settings → Advanced → Explainer text** and list only the entries you want to change, under
+the same section and key:
+```yaml
+fields:
+  reports_list: Our wording for the reports list.
+```
+**Copy all defaults into editor** fills the box with every entry, commented out, so you can
+uncomment the ones you need. Saving checks the keys (a typo is shown with the closest match) and
+the new text shows straight away. It is saved to `pipeui.help.yaml` in the `finance-tools` root.
+That file is committed, so the team shares the same wording. **Reset to defaults** deletes it.
 
 ## Troubleshooting
 | Problem                                           | Fix                                                                                 |
