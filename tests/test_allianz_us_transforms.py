@@ -191,6 +191,23 @@ def test_multinational_flag_loaded_as_boolean():
     assert list(T.allianz_us_book(df)["Book"]) == ["Multi-National", "Non-Admitted"]
 
 
+def test_master_subsidiary_is_policy_subsidiary_with_agency_fallback():
+    aus = "ProForma : GAAP : MGA Consolidation : Coalition, Inc : Coalition AUS"
+    master = _rows(**{
+        "Internal ID": [1, 2, 3, 3], "Allianz Quota Share": [0.2] * 4,
+        "Subsidiary [Agency Customer]": [T.US_SUBSIDIARY, aus, aus, None],
+        "Policy Subsidiary": [aus, None, "  ", None],
+        "Policy Version": ["v3"] * 4, "Multi-National Policy": ["No"] * 4,
+        "Vantage Quota Share": [0.0] * 4, "MSIG Quota Share": [0.0] * 4,
+    })
+    out = T.allianz_master_columns(master)
+    # Policy Subsidiary wins; blank → the agency subsidiary of that Internal ID (row 3's second
+    # occurrence has no agency value either, but dedup keeps the first).
+    assert list(out["Master Subsidiary"]) == [aus, aus, aus]
+    assert list(T.allianz_master_columns(master.drop(columns="Policy Subsidiary"))["Master Subsidiary"]) \
+        == [T.US_SUBSIDIARY, aus, aus]
+
+
 def test_master_columns_keep_every_row_once_loads_replace_the_month():
     master = _rows(**{
         "Internal ID": [1, 2], "Allianz Quota Share": [0.2, 0.0],

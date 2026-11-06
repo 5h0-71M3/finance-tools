@@ -192,6 +192,16 @@ def mpl_premium_by_policy(df: pd.DataFrame) -> pd.DataFrame:
     }).reset_index(drop=True)
 
 
+def _master_subsidiary(df: pd.DataFrame) -> pd.Series:
+    """The subsidiary the Master gates filter on: ``Policy Subsidiary``, and where that's blank, the
+    ``Subsidiary [Agency Customer]`` of the same Internal ID (older Masters without the column: agency)."""
+    agency = df.groupby("Internal ID", dropna=False)["Subsidiary [Agency Customer]"].transform("first")
+    if "Policy Subsidiary" not in df.columns:
+        return agency
+    policy = df["Policy Subsidiary"].astype("string").str.strip()
+    return policy.mask(policy.isna() | (policy == ""), agency)
+
+
 def allianz_master_columns(df: pd.DataFrame) -> pd.DataFrame:
     """Master tab of the month's Cyber Masterfile → the columns the Allianz US pipeline needs,
     prefixed: the gate (quota share, subsidiary), the bookroll flag (policy version) and the
@@ -209,7 +219,7 @@ def allianz_master_columns(df: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame({
         "Master Internal ID": df["Internal ID"],
         "Master Allianz Quota Share": _num(df["Allianz Quota Share"]),
-        "Master Subsidiary": df["Subsidiary [Agency Customer]"],
+        "Master Subsidiary": _master_subsidiary(df),
         "Master Policy Version": df["Policy Version"],
         "Master Multi-National": df["Multi-National Policy"],
         "Master Vantage Quota Share": _num(df["Vantage Quota Share"]),
