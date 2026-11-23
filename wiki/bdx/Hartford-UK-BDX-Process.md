@@ -2,262 +2,300 @@
 
 # Overview
 
-This page walks an analyst through building the **Hartford UK** monthly BDX file by hand in
-Excel, without running the Python script. Hartford UK is our cyber line of business written
-through the UK subsidiary entity **Coalition Risk Solutions Ltd.** It is reported on the
-**Day 10** cadence.
+This page covers the monthly **Hartford UK** BDX (cyber), written through the UK subsidiary
+**Coalition Risk Solutions Ltd.** It's a **Day 10** deliverable. The otc Day 10 route writes **one**
+Excel file to Downloads:
 
-Because Hartford UK is a UK book, it uses the generic **Basic** validation (not the US-specific
-one). In practice that means a few US-only steps you may have seen on other carriers do **not**
-apply here: there is no TRIA check, no earned/unearned premium check, no Surplus 3.0 requirement,
-and the US 5-digit zip-code rule does **not** apply (UK postcodes are alphanumeric). Date,
-percentage, and coverage/limit formatting all still apply.
+```
+HartFordUKAccountCurrentResults-<Month> <YYYY>.xlsx
+```
 
-The high-level flow is the same as every other carrier: pull the Hartford UK Account Current
-report from NetSuite, tie out coverages against the Limits Report, apply the formatting rules,
-sanity-check the derived premium columns, do the renames and deletions, then `Save As` CSV.
+Note the capital **F** in `HartFord`. The export you start from is spelled `Hartford`.
 
----
+The month (spelled out) and year come from **today minus 15 days**. A build on 2026-11-06 lands on
+2026-10-22, so the file is `HartFordUKAccountCurrentResults-October 2026.xlsx`. (The script works
+this date out when the otc server starts, not when you call the route, so restart it if it has been
+running since last month.)
 
-# Sources
+The analyst then makes the **two files that go to Hartford** by hand from that one (steps 7-11):
 
-Below are the current reports required to complete the Hartford UK BDX file.
+```
+HartFordUKAccountCurrentResults-<Month> <YYYY> (Primary).xlsx     <- Excess Layer 0
+HartFordUKAccountCurrentResults-<Month> <YYYY> (Excess).xlsx      <- Excess Layer 1 and up
+```
 
-## NetSuite
+There's also a separate file, the **Hartford ITD Report**, built in finance-tools. It doesn't feed
+the BDX. See [The Hartford ITD Report](#the-hartford-itd-report).
 
-- **Hartford UK Account Current** (`HartFordUKAccountCurrentResults` saved search) - the main
-  BDX file. Pulled from the production **Account Current / Day 10** folder, **not** from
-  Downloads.
+**What changed recently.** In the last three months no committed change touched the Hartford code.
+One change is still uncommitted in the working tree: the Master gate now reads `Policy Subsidiary`,
+and falls back to `Subsidiary [Agency Customer]` (step 5). It made no difference in October 2026.
 
-  > **Note:** use the production saved search; link TBD.
+This is a light file. Apart from the Master gate, every column goes out **exactly as NetSuite
+exported it**, except the soft-delete descriptions (step 3) and the limit columns (step 4). There are
+no lookups, no renames, no date or percentage reformatting, no quota-share multiplication and no
+derived premium columns.
 
-  > **Note:** the saved search is set to filter `Modified Date` within the previous day, so
-  > make sure to **edit** the search, **remove** that filter, go to **Preview**, then **Run**
-  > before exporting.
-
-- [Limits Report](https://5118830.app.netsuite.com/app/common/search/searchresults.nl?searchid=8180) -
-  report used for the limit/coverage columns, used to tie out and format the coverages
-  consistently.
-
-## Looker Reports
-
-> **Note:** the two Looker lookups below are documented the way they work for other cyber books.
-> Whether they are needed (or return complete data) for the UK book is uncertain - see
-> Known Gaps before relying on them.
-
-- [Industries Report](https://thecoalitionworkshop.looker.com/looks/4136?toggle=dat,vis) -
-  used for industry codes and policyholder information (`Employee Count`, `Attachment Point`).
-- [Endorsement Report](https://thecoalitionworkshop.looker.com/looks/3073) - used to create
-  the package keys.
-
-## Reference Sheets
-
-- [OTC Commission Rate Google Sheet](https://docs.google.com/spreadsheets/d/1yHG90_XFwbneIrGhwgpDMNjelcn2BK90j36lu5BEijo/edit?gid=1587427731#gid=1587427731) -
-  the source of truth for the Hartford UK `Coalition Commission %`. There is no auto-check for
-  this rate, so confirm it manually here (see Reports).
-
----
+The steps below were checked against the October 2026 file
+(`HartFordUKAccountCurrentResults-October 2026.xlsx`, built from
+`HartfordUKAccountCurrentResults593.csv`). Following them reproduces it exactly: the same 79 columns
+in the same order, the same 1,249 rows, and no differing cells. Steps 7-10 reproduce the sent
+`(Primary)` and `(Excess)` files the same way.
 
 # Reports
 
-This section covers every report that gets pulled, joined, or renamed into the Hartford UK file.
+## Netsuite
 
-## Hartford UK Account Current (primary)
+- **[Hartford UK Account Current](https://5118830.app.netsuite.com/app/common/search/searchresults.nl?searchid=9108&whence=)**
+  (saved search 9108, exports as `HartfordUKAccountCurrentResults<n>.csv`, for example
+  `HartfordUKAccountCurrentResults593.csv`). This is the whole file. It has **79 columns** and is
+  inception-to-date: the October 2026 export had 19,395 rows, and the Master gate keeps the month's
+  rows (step 5). Its `Market` column is `UNITED KINGDOM` on almost every row. The 15 `EXCESS` rows in
+  October 2026 weren't on the Master, so none of them went out.
 
-- **Source:** NetSuite saved search `HartFordUKAccountCurrentResults`, from the production
-  Account Current / Day 10 folder.
-- **Use:** this is the BDX file itself - every other report is merged into it.
-- **Key columns:**
-  - `Hartford Quota Share %` - the quota share, a percentage field. (The master file calls this
-    column `Hartford Quota Share`.)
-  - `Hartford Bound Premium`, `Hartford Net Premium`, `Hartford Commission to Coalition` - the
-    carrier-derived premium columns (sanity-checked in Formatting below).
-  - `Total Bound Premium` - the TBP basis used to derive the carrier premiums.
-  - `Aggregate Total Limit` - the base limit.
-  - `External ID` - the external identifier.
-  - `Coalition Commission %` - the commission rate (confirm manually against the OTC sheet).
-- **Commission-to-coalition master header:** `Hartford % Commission To Coalition`.
+  The script reads the **most recently modified** file in `~/Downloads` whose name starts with
+  `HartfordUKAccountCurrentResults`, saved in the last 30 days. Make sure the newest one is the
+  export you want before running.
 
-> **Note:** there is no OTC commission-rate auto-check defined for Hartford. The analyst must
-> confirm the `Coalition Commission %` manually against the OTC sheet. Do not assume a rate.
+  NetSuite saved searches are usually set to filter `Modified Date` to the previous day. Edit the
+  search, remove that filter, Preview, then Run before exporting.
 
-## Limits Report (NetSuite)
+  > Note: `HartfordUKAccountCurrentResults` is the **export**. `HartFordUKAccountCurrentResults-<Month> <YYYY>`
+  > is the **delivered** file. Don't mix them up when you open files from Downloads.
 
-- **Source:** NetSuite [Limits Report](https://5118830.app.netsuite.com/app/common/search/searchresults.nl?searchid=8180).
-- **Use:** the source of truth for the coverage/limit columns. Format and align the coverages
-  once here, then bring them into the Hartford file (see Coverage Field Formatting). This
-  avoids repeating the alignment work and lets you multiply by the quota share in one place.
-- **Join key:** match on `Transaction ID` (the standard lookup key between the limits and the
-  Account Current report).
+No other report is joined onto this file. The script doesn't load the STM Limits Report, the
+Industries or Endorsement Looker reports, or the Hartford ITD Report for Hartford UK. Earlier
+versions of this page described Limits Report and Looker (Industries / Endorsement) lookups on
+`Transaction ID`, and `Employee Count`, `Attachment Point` and `Package Keys` columns. None of them
+happen, so skip them.
 
-## Industries Report (Looker)
+## Master File
 
-- **Source:** Looker [Industries Report](https://thecoalitionworkshop.looker.com/looks/4136?toggle=dat,vis).
-- **Use:** industry codes and policyholder information.
-- **Join key:** `Transaction ID` (via `Vlookup`, `Xlookup`, `Index-Match`, etc.).
-- **Columns pulled / renamed:**
-  - `Transaction ID` - for the lookup.
-  - `Quote N Employees` -> renamed to `Employee Count` in the BDX.
-  - `Excess Attachment Point` -> renamed to `Attachment Point` in the BDX.
-- If there are duplicate rows in the Industries Report, drop the duplicates. Note that the
-  Looker report loses data if a policy has been soft deleted or cancelled.
-- `Attachment Point` should then follow Coverage Field Formatting like the other coverages.
+- **Master File** for the reporting month: the `Master` sheet of
+  `Masterfile-Cyber-<M>.<YYYY>-<YYYY-MM-DD>.xlsx` in that month's Account Current folder (for
+  example `2026-10/Masterfile-Cyber-10.2026-2026-11-01.xlsx`). You pass the file name to the Day 10
+  route. If it isn't in the month's folder (or `<YYYY>/<YYYY-MM>`), the script tries the previous
+  month's folder.
 
-> **Note:** apply this lookup only if the Hartford UK book actually carries these fields. The
-> UK book may not populate Industries data the same way the US cyber books do - flag any
-> mismatch in Known Gaps rather than forcing the join.
+  It's a **row filter only** (step 5). On the `Master` sheet, keep the rows where **both**:
 
-## Endorsement Report (Looker)
+  - `Hartford Quota Share` is greater than 0 (on the Master it's a decimal, such as `0.3`), **and**
+  - the subsidiary is exactly
+    `ProForma : GAAP : MGA Consolidation : Coalition, Inc : Coalition Risk Solutions Ltd.`
 
-- **Source:** Looker [Endorsement Report](https://thecoalitionworkshop.looker.com/looks/3073).
-- **Use:** used to derive the `Package Keys`.
-- **Join key:** package keys (the package payload tied to the transaction).
+  For the subsidiary, use `Policy Subsidiary`. Where that's blank or `0` (after trimming spaces),
+  use `Subsidiary [Agency Customer]` from the **same row**. On an older Master with no
+  `Policy Subsidiary` column, use `Subsidiary [Agency Customer]` for every row. (This used to be
+  `Subsidiary [Agency Customer]` alone.) The Master's last row is a totals row with no
+  `Internal ID`. Ignore it.
 
-> **Note:** the package key is a JSON payload and is currently hard to extract by hand - see
-> Known Gaps. Only attempt this if the UK book requires package keys in its BDX.
-
----
+  Take the `Internal ID` values from those Master rows. For the lookup (Vlookup, Xlookup,
+  Index-Match, etc.), the key column is **`Internal ID`** on both sides: keep only the BDX rows whose
+  `Internal ID` is on that list. Nothing comes across from the Master. In October 2026, 1,249 Master
+  rows passed, and every one of them was in the export.
 
 # Formatting
 
-Do the following in Excel, in order. Stay at the level of *what* needs to change, not the exact
-keystrokes.
+Work through these in order.
 
-1. **Date format.** Convert all date columns to the Python strftime `%m/%d/%Y %-H:%M:%S` -
-   i.e. `m/d/yyyy h:mm:ss`. For example, `3/31/2026` becomes `3/31/2026 0:00:00`. Typical date
-   columns: `Date Created`, `Policy Effective Date`, `Policy Expiration Date`,
-   `Transaction Effective Date`, `Transaction Effective (Bind) Date`,
-   `Account Current Month End`, and `Retroactive Short Date`.
+1. **Open the export as text.** The delivered file keeps NetSuite's text exactly: dates read like
+   `10-30-25`, `Date Created` like `9/4/2025 4:15 pm`, percentages like `30.0%`, postcodes like
+   `EC4N 6AF`. If you double-click the CSV, Excel turns the dates into real dates and the
+   percentages into numbers, and your file won't tie out. Import it instead
+   (**Data → From Text/CSV**) and set every column except the limit and premium columns to **Text**.
 
-2. **Skip the US zip-code rule.** Hartford UK is a UK book, so the US 5-digit leading-zero
-   zip-code formatting does **not** apply (UK postcodes are alphanumeric). Leave
-   `Insured Zip Code` / postcode fields as-is.
+   Keep the columns in the export order, and don't sort the rows.
 
-3. **Percentage fields.** Format `Hartford Quota Share %` and `Coalition Commission %` to two
-   decimal places with a trailing `%` sign. For example, `0.321` becomes `32.10%`.
+2. **Delete nothing.** There are no columns to remove. All 79 export columns go out.
 
-4. **Coverage / limit fields.** Apply these to the coverage columns (listed at the end of this
-   section), ideally once on the Limits Report used as the source of truth:
-   - Empty cells coalesce to `0`.
-   - Values are integers, no decimals (`10000.0` -> `10000`).
-   - If the coverages are pulled at the aggregate transaction level from NetSuite, multiply
-     each by the quota share - specifically `Hartford Quota Share %`.
-   - Align each coverage's sign to the sign of `Total Bound Premium`: if TBP is positive each
-     coverage must be positive, and if TBP is negative each coverage must be negative. (Binder
-     edits and soft deletes sometimes fail to reverse coverages correctly, so check this.)
+3. **`Transaction Description`: the soft delete pass.** Only cells that read exactly `soft delete`
+   change:
 
-5. **Retro Short Date.** If `Retro Short Date` holds the `1900-01-00` value, blank it out. The
-   1970 value loads fine; only `1900-01-00` breaks the load.
+   - the row's `Total Bound Premium` is **negative** → `Cancellation - Flat`
+   - anything else (positive, or exactly 0) → `Endorsement`
 
-6. **Confirm the commission rate.** There is no auto-check for Hartford's commission rate.
-   Manually confirm `Coalition Commission %` against the OTC sheet before deriving premiums.
+   Everything else stays as it is (`Issuance`, `Endorsement`, `Cancellation - Flat`,
+   `Cancellation - Pro-Rated`, `Reinstatement`). There's no binder-edit pass, and `Transaction Type`
+   is left as NetSuite sent it. In October 2026, 34 soft deletes made it through the Master gate.
+   All were negative, so all became `Cancellation - Flat`.
 
-7. **Sanity-check the derived premium columns.** Hartford uses the generic Basic validation,
-   so verify the following relationships by hand (tolerance is ±0.02). There is **no** TRIA
-   check, **no** earned/unearned check, and **no** Surplus 3.0 requirement for Hartford.
-   - `Hartford Bound Premium` = `Total Bound Premium` × `Hartford Quota Share %`.
-   - `Hartford Net Premium` = (`Total Bound Premium` × `Hartford Quota Share %`) ×
-     (1 − `Coalition Commission %`).
-   - `Hartford Commission to Coalition` = `Hartford Bound Premium` × `Coalition Commission %`.
-   - **Limit signature matches TBP:** the limit signature (sign) must match the
-     `Total Bound Premium` sign. A `0` base limit (`Aggregate Total Limit`) is fine.
-   - **Transaction ID present:** `Transaction ID` must not be blank / `nan` on any row.
+4. **Clean the 27 limit columns.** These are the columns, all from the export:
 
-8. **Save as CSV.** The file is built in Excel but **sent as CSV**. Use `Save As` -> CSV from
-   the Excel file so the formatting (percentages, dates, coverage integers) is preserved. Do
-   **not** reopen the CSV and resave - you will lose the formatting.
+   ```
+   Aggregate Total Limit, SIR / Attachment Point,
+   Network and Information Security, Regulatory Fines and Penalties, Multimedia Content,
+   PCI Fines and Assessments, Breach Response, Crisis Management and Public Relationship,
+   Cyber Extortion, Business Interruption And Extra Expense, Digital Asset Restoration,
+   Funds Transfer Fraud, Reputation Repair, BI/PD - Third Party, BI/PD - First Party,
+   Pollution, Systems Integrity Restoration, Computer Replacement, Technology E&O,
+   Service Fraud, Reputational Harm Loss, Proof of Loss Preparation Expenses,
+   Invoice Manipulation Sublimit, Funds Transfer Liability Sublimit,
+   Criminal Reward Sublimit, Court Attendance Sublimit, MPL Sublimit
+   ```
 
-## The limits (coverage columns formatting rule #4 applies to)
+   On each one:
 
-```
-Network and Information Security
-Regulatory Fines and Penalties
-Multimedia Content
-PCI Fines and Assessments
-Breach Response
-Breach Response Costs
-Crisis Management and Public Relationship
-Cyber Extortion
-Business Interruption And Extra Expense
-Digital Asset Restoration
-Funds Transfer Fraud
-Reputation Repair
-BI/PD - Third Party
-BI/PD - First Party
-Pollution
-Systems Integrity Restoration
-Computer Replacement
-Technology E&O
-Service Fraud
-Reputational Harm Loss
-Proof of Loss Preparation Expenses
-Invoice Manipulation Sublimit
-Phising Sublimit
-Funds Transfer Liability Sublimit
-Criminal Reward Sublimit
-Court Attendance Sublimit
-MPL Sublimit
-Aggregate Total Limit
-Total Limit
-Vantage Limit of Liability
-SIR / Attachment Point
-Breach Response Separate Limit
-DBI Security Failure
-DBI Voluntary Shutdown
-DBI Systems Failure
-Contingent Business Interruption (CBI)
-CBI Security Failure
-CBI System Failure
-CBI Voluntary Shutdown
-CBI Non IT Security Failure
-CBI Non IT System Failure
-Missed Bid
-Corrective Action Plan
-Enhanced Privacy
-Per Event Limit
-Non-IT Vendor CBI
-Attachment Point
-```
+   1. Empty / blank cells become `0`. This is most of what the step does. In October 2026, for
+      example, `MPL Sublimit` was blank on all 1,249 rows, `Breach Response` on 1,215 and
+      `Network and Information Security` on 51.
+   2. Strip out `$` signs and thousands commas. Text values of `none`, `no` or `-` become `0`.
+   3. Take the **absolute value** and drop any decimals (cut them off, don't round), so `10000.0`
+      becomes `10000`.
+   4. **Sign alignment.** Give the cell the same sign as that row's `Total Bound Premium`: negative
+      when the premium is negative, positive otherwise (a premium of exactly 0 counts as
+      positive). The premium decides the sign, not the sign the limit came in with. In October
+      2026 the export already had every filled limit on the right sign, so only the blanks changed.
 
----
+   **Do not multiply by `Hartford Quota Share %`.** The limits go out as exported.
+
+   **Leave these limit-like columns alone, blanks included:** `Hartford Limit of Liability`,
+   `Phising Sublimit` (NetSuite's spelling), `Breach Response Cost`, `Any One Claim` and
+   `Excess Layer`. The script's list spells two of them differently (`Phishing Sublimit`,
+   `Breach Response Costs`) and doesn't list the others, so it skips them. (On the sent Primary
+   file the analyst zero-fills two of them by hand, in step 9.)
+
+5. **Apply the Master File filter.** Keep only the rows whose `Internal ID` passes the Master gate
+   in the Reports section. It's a pure row filter, so it doesn't matter when you do it. The script
+   does it last. The rows stay in export order.
+
+6. **Save as Excel** (`.xlsx`) under the file name in the Overview.
+
+   The script's file has one extra column at the very front, with no header. It holds each row's
+   position in the export, counting from 0 (Excel row number minus 2), so the first October 2026
+   row shows `13770`. It isn't data, and it's deleted from the sent files (step 7), so you don't need
+   to build it by hand. Apart from that column, the script's file is the internal copy filed in
+   `Day 10/Base`.
+
+## Optional sanity checks
+
+The script doesn't validate this file, but these held on every row of the October 2026 file and
+are quick to check by hand. Read the `%` text as a decimal, so `30.0%` is `0.30`:
+
+- `Hartford Bound Premium` = `Total Bound Premium` × `Hartford Quota Share %`
+- `Hartford Commission to Coalition` = `Hartford Bound Premium` × `Coalition Commission %`
+- `Hartford Net Premium` = `Hartford Bound Premium` × (1 − `Coalition Commission %`)
+- `IPT` = `Hartford Bound Premium` × 12%
+
+Allow $0.02 on each. These columns come from NetSuite; you don't build them. There's no automatic
+commission-rate check for Hartford, so if a rate looks off, confirm `Coalition Commission %` against
+the [OTC Commission Rate sheet](https://docs.google.com/spreadsheets/d/1yHG90_XFwbneIrGhwgpDMNjelcn2BK90j36lu5BEijo/edit?gid=1587427731#gid=1587427731).
+October 2026 had `33.5%` on every row, and `Hartford Quota Share %` of `30.0%` (1,248 rows) and
+`20.0%` (1 row).
+
+## The files sent to Hartford (by hand)
+
+The script stops at the one file. These steps are what the analyst did to make the October 2026
+sent files. With them, the sent files match the script's output cell for cell.
+
+7. **Delete the row-number column** (the unnamed first column from step 6). That leaves the
+   export's 79 columns, starting with `Internal ID`.
+
+8. **Split on `Excess Layer`.** Rows where `Excess Layer` is `0` go to the Primary file, on a sheet
+   named `Primary`. Rows where it's `1` or more go to the Excess file, on a sheet named `Excess`.
+   Keep the row order. October 2026 had 1,231 Primary and 18 Excess rows.
+
+9. **Primary only: zero-fill two columns.** Fill the blank cells in `Phising Sublimit` and
+   `Breach Response Cost` with `0` (135 and 51 cells in October 2026). Leave them blank on the Excess
+   file (its 18 and 3 blank cells stayed blank in October 2026).
+
+10. **Primary only: add a total.** In the row under the last data row, put a sum of
+    `Hartford Bound Premium` (column `T`), for example `=SUM(T2:T1232)`. October 2026: 559,648.95.
+    The Excess file has no total row (its `Hartford Bound Premium` came to 73,650.56). Primary plus
+    Excess equals the control figure (633,299.51).
+
+11. **Save** both as `.xlsx`, named as in the Overview, in that month's `Day 10` folder. The
+    internal copy (step 6, without the row-number column) and the ITD report go in `Day 10/Base`.
+    Then copy the two sent files into `~/Desktop/Hartford/<YYYY>/`, because next month's ITD report
+    is built from that folder.
+
+These by-hand steps haven't been the same every month. Check last month's sent files before you
+start:
+
+- **September 2026** renamed `Phising Sublimit` to `Phishing Sublimit` on both files, zero-filled
+  only 29 Primary rows in `Phishing Sublimit` and `Breach Response Cost`, had no total row, and
+  added an `ITD` sheet to each file (step 12). October went back to `Phising Sublimit`.
+- **April, May, June and September 2026** each added an `ITD` sheet. July, August and October
+  2026 didn't.
+- **Before April 2026** the file went out unsplit, on one sheet.
+
+12. **If you add an `ITD` sheet** (as in September 2026): take the Hartford ITD Report, delete its
+    unnamed first column and its trailing `Unnamed: 0` column, and split it on `Excess Layer` the
+    same way as step 8. Put the `0` rows on an `ITD` sheet in the Primary file and the rest on an
+    `ITD` sheet in the Excess file. Each sheet starts with the `From` column.
 
 # Renames and Deletions
 
-## Remove Columns
+## Renames
 
-Remove the following columns if they appear in the report:
+**None.** Every column goes out under its export name, including `SIR / Attachment Point` and
+`Phising Sublimit`. Earlier versions of this page renamed `SIR / Attachment Point` to `SIR` and
+renamed the `Run-Off` columns. The script does neither, and this export has no `Run-Off` columns.
 
-- `Quote Coalition Policy Number`
-- `Internal ID.1`
-- `Reputational Harm Loss.1`
+## Deletions
 
-## Final Column Renames
+- Everything the Master gate filters out (step 5).
+- Sent files only: the row-number column (step 7).
 
-- `SIR / Attachment Point` -> `SIR`
-- `Run-Off` -> `Run Off [Y/N]`
-- `Run-Off Start Date` -> `Run Off Start Date`
-- `Run-Off End Date` -> `Run Off End Date`
+That's all. Earlier versions of this page also deleted `Quote Coalition Policy Number`,
+`Internal ID.1` and `Reputational Harm Loss.1`. None of them is in this export.
 
----
+## Output
+
+```
+HartFordUKAccountCurrentResults-<Month> <YYYY>.xlsx              <- script; Sheet1, row-number column + 79 columns
+HartFordUKAccountCurrentResults-<Month> <YYYY> (Primary).xlsx    <- sent; Primary sheet, 79 columns + total row
+HartFordUKAccountCurrentResults-<Month> <YYYY> (Excess).xlsx     <- sent; Excess sheet, 79 columns
+```
+
+It's an Excel file, and it's sent as Excel. Earlier versions of this page said to save as CSV.
+
+## Tie out against the control file
+
+The Day 10 run writes `Day 10 Control - <today>.csv` to Downloads. Its `Hartford` column holds the
+sum of `Hartford Bound Premium` (first row) and the count of `Internal ID` (second row) for the
+script's file. For October 2026 (`Day 10 Control - 2026-11-06.csv`) that was **633,299.51** and
+**1,249**.
+
+- The control file is written at the very end of the route. If a later carrier fails, no new control
+  file is written, and an older one from the same day may be left in place. In that case, total
+  `Hartford Bound Premium` and count `Internal ID` on your file yourself.
+- On the sent files, add Primary and Excess together, and leave the Primary total row out of the
+  count.
+- Only flag a premium variance greater than **$0.05**.
+
+## The Hartford ITD Report
+
+The Day 10 route's notes say "NEED TO RUN THE HARTFORD ITD REPORT LOCALLY IN finance-tools". That's
+this report. It's a **separate file**, not an input to the BDX: otc never reads it.
+
+- **What it is.** Every Hartford UK file sent so far, stacked into one sheet. It reads the first
+  sheet of every workbook under `~/Desktop/Hartford/` (subfolders included), and adds a `From`
+  column with each row's source file name. The 2026-11-06 report had 16,099 rows from 30 files,
+  `October 2024` through `September 2026 (Primary)` and `(Excess)`. It doesn't include the month
+  you're building, because that hasn't been sent yet.
+- **How to run it.** Copy last month's sent files into `~/Desktop/Hartford/<YYYY>/` (step 11), then:
+
+  ```
+  cd ~/Developer/finance-tools && uv run finance-tools generate-hartford-itd
+  ```
+
+  It writes `Hartford ITD Report - <today>.xlsx` to Downloads, with a row-number column in front.
+  October 2026's is `Hartford ITD Report - 2026-11-06.xlsx`, filed in `2026-10/Day 10/Base`.
+- **What to expect in it.** Columns line up by header, so anything that changed between months gets
+  its own column: `Perc Price Increase Renewals` (April-June 2026 only), `Unnamed: 0` (the
+  row-number column, left on the July, September and October 2025 files) and `Phishing Sublimit`
+  (September 2026's rename, separate from `Phising Sublimit`). If you rename a column on a sent
+  file, it splits like this in every later ITD report.
 
 # Current Pending / Known Gaps
 
-The items below are best discussed as a group before relying on them by hand.
-
-- **Hartford UK Account Current saved-search link.** The exact NetSuite URL for
-  `HartFordUKAccountCurrentResults` is not yet documented here. Use the production saved search
-  in the Account Current / Day 10 folder by name; link TBD.
-
-- **Commission rate confirmation.** No auto-check exists for Hartford's commission rate. The
-  `Coalition Commission %` must be confirmed manually against the OTC sheet each month. If the
-  rate is unclear, raise it with the OTC team rather than guessing.
-
-- **Industries Report applicability (UK book).** It is uncertain whether the UK book populates
-  `Quote N Employees` / `Excess Attachment Point` the same way the US cyber books do. Confirm
-  the Industries lookup returns complete data for Hartford UK before merging it; if it does
-  not, the join should be skipped or revisited.
-
-- **Package Keys.** The package key is a JSON payload from the Endorsement Report and there is
-  currently no reliable way to extract it by hand in Excel. In the meantime, propose pulling and
-  saving it in a shared folder, or using the script to pull the `Package Key` into the policy
-  list. Confirm whether the UK BDX even requires package keys.
+- **Three limit-like columns aren't cleaned.** `Phising Sublimit`, `Breach Response Cost` and
+  `Hartford Limit of Liability` aren't on the script's limit list, so they keep their blanks and
+  aren't sign-checked. The analyst zero-fills the first two on the Primary file by hand (step 9).
+- **The sent-file steps vary.** Steps 7-12 aren't in the code, and they've changed month to month
+  (see the list after step 11). Agree on one version with whoever receives the files.
+- **Commission rate.** There's no automatic check. Confirm against the OTC sheet when in doubt
+  (see the sanity checks).
+- **Industry / employee / package-key columns.** The Hartford UK file doesn't carry
+  `Employee Count`, `Attachment Point` or `Package Keys`, and the script doesn't look them up. If
+  Hartford ever asks for them, that's new work, not a missed step.

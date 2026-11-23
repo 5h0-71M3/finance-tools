@@ -12,6 +12,7 @@ go to the 24 file and everything else goes to the 25 file (this includes the inh
 `B174010161SS24S` UK rows). Blank cells become 0, which is what the template's
 `='UK All (new)'!Z2` style formulas produced in the files we sent.
 """
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO
@@ -22,6 +23,16 @@ from openpyxl.cell import WriteOnlyCell
 
 DATE_COLUMNS = ("Effective Date", "Coverage End Date")
 DATE_FORMAT = "mm-dd-yy"
+"""openpyxl writes this as built-in format 14, Excel's Short Date"""
+
+NUMBER_COLUMNS = (
+    "Total Bound Premium", "Retention", "Binder Agg Limit", "Bound Agg Limit",
+    "Network Sublimit", "Regulatory Defense Sublimit", "Media Liability Sublimit", "Pci Sublimit",
+    "Crisis Management Sublimit", "Extortion Sublimit", "Business Interruption Sublimit",
+    "Asset Restoration Sublimit", "Funds Transfer Sublimit", "Reputation Sublimit", "Bipd Third Party Sublimit",
+    "Bipd First Party Sublimit", "Pollution Sublimit", "Computer Replacement Sublimit", "Service Fraud Sublimit",
+)
+"""premiums and limits; CSV downloads hold them as `"1,000"` text, which Excel flags as number-stored-as-text"""
 
 _UK_HEADERS = [
     "Coalition Policy Number", "Effective Date", "Coverage End Date", "Was Policy Cancelled (Yes / No)",
@@ -72,7 +83,15 @@ _SAME_FIELD = [
     {"Lloyd's Risk Share", "Lloyds Risk Share"},
 ]
 """Header spellings seen for the same field across the Looker looks and the deliverables. Columns are
-matched by name, never position: the Sept 2026 UK look came back in a different column order than August's."""
+matched by name, never position: the Sept 2026 UK look came back in a different column order than August's.
+Matching ignores case and a trailing ` (Local)` (see `_normalize_header`)."""
+
+_LOCAL_SUFFIX = re.compile(r"\s*\(local\)\s*$", re.IGNORECASE)
+
+
+def _normalize_header(header: str) -> str:
+    """Nov 2026 looks append ` (Local)` to the money columns and upper-case `PCI` / `BIPD`; same fields"""
+    return _LOCAL_SUFFIX.sub("", str(header).strip()).casefold()
 
 
 @dataclass(frozen=True)
@@ -94,6 +113,11 @@ class RegionSpec:
     @property
     def umrs(self) -> tuple[str, str]:
         return self.umr_24, self.umr_25
+
+    @property
+    def prefix(self) -> str:
+        """`B174010161` (UK) / `B174010160` (Canada); Looker names downloads after the look's first UMR"""
+        return self.umr_24[:-4]
 
 
 UK = RegionSpec("UK", "B174010161SS24", "B174010161SS25", "UK 24", "UK 25", _UK_HEADERS)
@@ -157,11 +181,26 @@ def _umr_column(df: pd.DataFrame, label: str) -> str:
 
 def _check_region(umrs: pd.Series, spec: RegionSpec, label: str) -> None:
     """UK and Canada downloads have the same column count, so a swapped upload is caught by its UMRs instead"""
-    prefix = spec.umr_24[:-4]  # `B174010161` (UK) / `B174010160` (Canada)
+    prefix = spec.prefix
     values = umrs.dropna().astype(str)
     if len(values) and not values.str.startswith(prefix).mean() > 0.5:
         found = ", ".join(values.value_counts().index[:3])
         raise ValueError(f"{label} doesn't look like a {spec.name} file: expected {prefix}… UMRs, found {found}.")
+
+
+def check_filename(filename: str, spec: RegionSpec, umr: str | None = None) -> None:
+    """catches a file dropped in the wrong slot by its name, before reading it
+
+    :param umr: last month's file slot (name must start `<umr> `); None for the region's Looker download
+    """
+    name = Path(filename).name
+    expected = f"{umr} " if umr else spec.prefix
+    if name.startswith(expected):
+        return
+    slot = f"last month's {umr}" if umr else f"{spec.name} Looker download"
+    owner = next((r for r in REGIONS if name.startswith(r.prefix)), None)
+    what = f"is a {owner.name} file but was put in" if owner and owner is not spec else "doesn't match"
+    raise ValueError(f"'{name}' {what} the {slot} slot. Expected a file name starting '{expected.strip()}'.")
 
 
 def _umr_lookup(old: pd.DataFrame, label: str, spec: RegionSpec) -> pd.Series:
@@ -174,13 +213,16 @@ def _umr_lookup(old: pd.DataFrame, label: str, spec: RegionSpec) -> pd.Series:
 
 def _align_columns(new: pd.DataFrame, spec: RegionSpec) -> pd.DataFrame:
     """renames the Looker headers to the deliverable's and puts them in the deliverable's order"""
+    groups = [{_normalize_header(h) for h in group} for group in _SAME_FIELD]
+
     def spellings(header: str) -> set[str]:
-        return next((group for group in _SAME_FIELD if header in group), {header})
+        norm = _normalize_header(header)
+        return next((group for group in groups if norm in group), {norm})
 
     looker = [str(c) for c in new.columns]
     picked, missing = [], []
     for header in spec.field_headers:
-        hits = [c for c in looker if c in spellings(header)]
+        hits = [c for c in looker if _normalize_header(c) in spellings(header)]
         (picked if len(hits) == 1 else missing).append(hits[0] if len(hits) == 1 else header)
     extra = [c for c in looker if c not in picked]
     if missing or extra:
@@ -198,14 +240,49 @@ def _clean_gics(values: pd.Series) -> pd.Series:
     return values.map(lambda v: str(int(v)) if isinstance(v, (int, float)) and not pd.isna(v) else v)
 
 
-def _as_datetime(value):
-    """xlsx downloads already hold dates; a csv download holds date strings"""
-    if isinstance(value, str):
-        try:
-            return pd.Timestamp(value)
-        except ValueError:
-            return value
-    return value
+def _is_blank(value) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip()) or (
+        not isinstance(value, str) and pd.isna(value)
+    )
+
+
+def _bad_value(column: str, keys: pd.Series, values: pd.Series, bad: pd.Series) -> ValueError:
+    """a non-blank cell that won't parse must stop the build; it must never turn quietly into a blank, then 0"""
+    first = bad.idxmax()
+    return ValueError(
+        f"{column}: {int(bad.sum())} value(s) aren't valid, e.g. {values[first]!r} on policy {keys[first]}. "
+        f"Fix the download (or tell me the new format) and rebuild."
+    )
+
+
+def _to_number(values: pd.Series, keys: pd.Series) -> pd.Series:
+    """`"1,000"` text from CSV downloads -> 1000; numbers from xlsx downloads pass through; blank stays blank"""
+    cleaned = values.map(lambda v: v.replace(",", "").strip() if isinstance(v, str) else v)
+    blank = values.map(_is_blank)
+    parsed = pd.to_numeric(cleaned.where(~blank), errors="coerce")
+    bad = parsed.isna() & ~blank
+    if bad.any():
+        raise _bad_value(values.name, keys, values, bad)
+    # ints where whole (1557, not 1557.0), like the sent files; blank stays None for the later fillna(0)
+    # (built as an object Series: `.map` would re-infer float64 because of the blanks)
+    return pd.Series(
+        [None if pd.isna(v) else int(v) if v % 1 == 0 else float(v) for v in parsed],
+        index=values.index, name=values.name, dtype=object,
+    )
+
+
+def _as_datetime(values: pd.Series, keys: pd.Series) -> pd.Series:
+    """xlsx downloads already hold dates; a CSV download holds ISO strings like `2026-10-31`"""
+    def parse(value):
+        if isinstance(value, str) and value.strip():
+            return pd.to_datetime(value.strip(), format="ISO8601", errors="coerce")
+        return value
+
+    parsed = values.map(parse)
+    bad = parsed.isna() & ~values.map(_is_blank)
+    if bad.any():
+        raise _bad_value(values.name, keys, values, bad)
+    return parsed
 
 
 def build_region(new: pd.DataFrame, old_24: pd.DataFrame, old_25: pd.DataFrame, spec: RegionSpec) -> RegionResult:
@@ -218,6 +295,10 @@ def build_region(new: pd.DataFrame, old_24: pd.DataFrame, old_25: pd.DataFrame, 
     """
     new = _align_columns(new, spec).reset_index(drop=True)
     key = new[new.columns[0]]
+    for col in (c for c in NUMBER_COLUMNS if c in new.columns):
+        new[col] = _to_number(new[col], key)
+    for col in DATE_COLUMNS:
+        new[col] = _as_datetime(new[col], key)
     looker_umr = new[_umr_column(new, f"{spec.name} Looker download")]
     _check_region(looker_umr, spec, f"{spec.name} Looker download")
 
@@ -233,8 +314,6 @@ def build_region(new: pd.DataFrame, old_24: pd.DataFrame, old_25: pd.DataFrame, 
         out.insert(0, "__duplicate_key__", out[out.columns[0]])
         out.columns = spec.output_headers
 
-    for col in DATE_COLUMNS:
-        out[col] = out[col].map(_as_datetime)
     out["GICS Code"] = _clean_gics(out["GICS Code"])
 
     is_24 = (proposed == spec.umr_24).to_numpy()

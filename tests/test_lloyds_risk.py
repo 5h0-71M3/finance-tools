@@ -5,7 +5,9 @@ import pandas as pd
 import pytest
 from openpyxl import load_workbook
 
-from finance_tools.lloyds_risk.build import CANADA, UK, build_region, read_frame, write_deliverable
+from finance_tools.lloyds_risk.build import (
+    CANADA, UK, build_region, check_filename, read_frame, write_deliverable,
+)
 from finance_tools.lloyds_risk.server import find_old_files
 
 UK_UMR = "Lloyd's UMR Code"
@@ -95,6 +97,68 @@ def test_reordered_looker_columns_are_matched_by_name():
     assert r.file_24[UK_UMR].iloc[0] == UK.umr_24
 
 
+_NOV_2026_LOCAL = {  # Nov 2026: money columns gained ` (Local)`, PCI/BIPD went upper case
+    "Binder Agg Limit": "Binder Agg Limit (Local)", "Pci Sublimit": "PCI Sublimit (Local)",
+    "Bipd Third Party Sublimit": "BIPD Third Party Sublimit (Local)", "Network Sublimit": "Network Sublimit (Local)",
+}
+
+# header row of the Nov 2026 Canada All download (B174010160SS24 Risk BDX 2026-11-05T1615.csv)
+_NOV_2026_CANADA_HEADERS = (
+    "Quote Coalition Policy Number,Quote Effective Date Date,Policy Coverage End Date Date,"
+    "Was Policy Cancelled (Yes / No),Is Renewal (Quote) (Yes / No),Bound Premium Incl Endorsements (Local),"
+    "Default Retention (Local),Binder Agg Limit (Local),Company Ratable Revenue (Local),"
+    "Quote Company Name (Quote),GICS Code,Industry Display Name,Number of Employees,Insurance Market (Quote),"
+    "Quote Insurance Program,Network Sublimit (Local),Regulatory Defense Sublimit (Local),"
+    "Media Liability Sublimit (Local),PCI Sublimit (Local),Crisis Management Sublimit (Local),"
+    "Extortion Sublimit (Local),Business Interruption Sublimit (Local),Asset Restoration Sublimit (Local),"
+    "Funds Transfer Sublimit (Local),Reputation Sublimit (Local),BIPD Third Party Sublimit (Local),"
+    "BIPD First Party Sublimit (Local),Pollution Sublimit (Local),Computer Replacement Sublimit (Local),"
+    "Service Fraud Sublimit (Local),Company Full Address,Quote Company City,Quote Company ZIP,Lifecycle State,"
+    "Quote Currency Code,Lloyd's UMR Code,Lloyd's Risk Share,Quote Company State"
+).split(",")
+
+
+def test_local_suffix_and_case_are_ignored_when_matching_headers():
+    new = _new(UK, [("P1", UK.umr_24)], headers=[_NOV_2026_LOCAL.get(h, h) for h in UK.field_headers])
+    new["PCI Sublimit (Local)"] = 250000
+
+    r = build_region(new, _old([]), _old([]), UK)
+
+    assert list(r.file_24.columns) == UK.output_headers
+    assert r.file_24["Pci Sublimit"].iloc[0] == 250000
+
+
+def test_nov_2026_canada_download_maps_to_the_deliverable():
+    new = _new(CANADA, [("C1", CANADA.umr_24)], headers=_NOV_2026_CANADA_HEADERS)
+    new["Bound Premium Incl Endorsements (Local)"] = 1234.5
+
+    r = build_region(new, _old([]), _old([]), CANADA)
+
+    assert list(r.file_24.columns) == CANADA.output_headers
+    assert r.file_24["Total Bound Premium"].iloc[0] == 1234.5
+
+
+def test_local_and_plain_versions_of_a_column_are_not_guessed_between():
+    headers = list(UK.field_headers) + ["Binder Agg Limit (Local)"]
+    with pytest.raises(ValueError, match="Missing: \\['Binder Agg Limit'\\]"):
+        build_region(_new(UK, [("P1", UK.umr_24)], headers=headers), _old([]), _old([]), UK)
+
+
+def test_filename_must_match_the_slot():
+    check_filename("B174010161SS24 Risk BDX 2026-11-05T1616.csv", UK)
+    check_filename("B174010160SS25 Risk BDX 2026-11-05T1614.csv", CANADA)
+    check_filename("B174010161SS24 Risk BDX 2026-10-06T1717.xlsx", UK, UK.umr_24)
+
+    with pytest.raises(ValueError, match="is a UK file but was put in the Canada Looker download slot"):
+        check_filename("B174010161SS24 Risk BDX 2026-11-05T1616.csv", CANADA)
+    with pytest.raises(ValueError, match="is a Canada file but was put in the last month's B174010161SS25 slot"):
+        check_filename("B174010160SS25 Risk BDX 2026-10-06T1717.xlsx", UK, UK.umr_25)
+    with pytest.raises(ValueError, match="doesn't match the last month's B174010161SS24 slot"):
+        check_filename("B174010161SS24S Risk BDX 2026-10-06T1717.xlsx", UK, UK.umr_24)
+    with pytest.raises(ValueError, match="doesn't match the UK Looker download slot"):
+        check_filename("Risk BDX export.xlsx", UK)
+
+
 def test_wrong_file_is_rejected():
     with pytest.raises(ValueError, match="Unrecognised: \\['a', 'b', 'c'\\]"):
         build_region(pd.DataFrame(columns=["a", "b", "c"]), _old([]), _old([]), UK)
@@ -119,6 +183,43 @@ def test_written_file_has_sheet_and_date_format(tmp_path):
     assert ws["B2"].number_format == "mm-dd-yy"
 
 
+def _csv_style(spec, **values) -> pd.DataFrame:
+    """one row the way a CSV Looker download reads: everything text, money with thousands separators"""
+    new = _new(spec, [("P1", spec.umr_24)])
+    new["Effective Date"] = "2026-10-31"
+    for col, value in values.items():
+        new[col] = value
+    return new
+
+
+def test_csv_premiums_and_limits_are_written_as_numbers(tmp_path):
+    new = _csv_style(UK, **{"Total Bound Premium": "1,557", "Retention": "1,000", "Binder Agg Limit": "250,000",
+                            "Pci Sublimit": "62,500", "Network Sublimit": np.nan, "Lloyd's Risk Share": "20.00%"})
+    r = build_region(new, _old([]), _old([]), UK)
+    path = write_deliverable(r.file_24, tmp_path / "out.xlsx", UK.sheet_24)
+
+    ws = load_workbook(path)[UK.sheet_24]
+    cell = {h.value: c for h, c in zip(ws[1], ws[2])}
+    assert [cell[c].value for c in ("Total Bound Premium", "Retention", "Binder Agg Limit", "Pci Sublimit")] == [
+        1557, 1000, 250000, 62500]
+    assert all(cell[c].data_type == "n" for c in ("Total Bound Premium", "Binder Agg Limit", "Pci Sublimit"))
+    assert cell["Network Sublimit"].value == 0  # genuinely blank -> 0, as before
+    assert isinstance(r.file_24["Pci Sublimit"].iloc[0], (int, np.integer))  # 62500, not 62500.0
+    assert cell["Lloyd's Risk Share"].value == "20.00%"  # out of scope, left as Looker sends it
+    assert cell["Effective Date"].is_date and cell["Effective Date"].number_format == "mm-dd-yy"
+
+
+def test_csv_money_works_for_canada_agg_limit():
+    r = build_region(_csv_style(CANADA, **{"Bound Agg Limit": "1,000,000"}), _old([]), _old([]), CANADA)
+    assert r.file_24["Bound Agg Limit"].iloc[0] == 1_000_000
+
+
+@pytest.mark.parametrize("column, value", [("Extortion Sublimit", "n/a"), ("Effective Date", "31/10/2026")])
+def test_unparseable_values_stop_the_build_instead_of_becoming_zero(column, value):
+    with pytest.raises(ValueError, match=f"{column}: 1 value\\(s\\) aren't valid.*on policy P1"):
+        build_region(_csv_style(UK, **{column: value}), _old([]), _old([]), UK)
+
+
 def test_find_old_files_does_not_confuse_ss24_with_ss24s(tmp_path):
     (tmp_path / "B174010161SS24S Risk BDX 2026-09-04T1148.xlsx").touch()
     (tmp_path / "B174010161SS24 Risk BDX 2026-09-04T1148.xlsx").touch()
@@ -127,6 +228,20 @@ def test_find_old_files_does_not_confuse_ss24_with_ss24s(tmp_path):
 
     assert found["B174010161SS24"].name.startswith("B174010161SS24 ")
     assert found["B174010160SS25"] is None
+
+
+def test_find_old_files_searches_subfolders(tmp_path):
+    # the sent set lands in a differently named Day 5 subfolder each month
+    sent = tmp_path / "Lloyds Risk BDX - 2026-09"
+    sent.mkdir()
+    (sent / "B174010160SS25 Risk BDX 2026-10-06T1717.xlsx").touch()
+    (sent / "~$B174010161SS24 Risk BDX 2026-10-06T1717.xlsx").touch()
+    (sent / "B174010161SS24S Risk BDX 2026-10-06T1717.xlsx").touch()
+
+    found = find_old_files(tmp_path)
+
+    assert found["B174010160SS25"] == sent / "B174010160SS25 Risk BDX 2026-10-06T1717.xlsx"
+    assert found["B174010161SS24"] is None
 
 
 def test_read_frame_drops_looker_row_numbers(tmp_path):

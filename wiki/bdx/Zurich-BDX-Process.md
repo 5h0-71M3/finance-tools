@@ -2,229 +2,454 @@
 
 # Overview
 
-This page describes how to build the monthly **Zurich** BDX file by hand in Excel, without running the Python script.
+This page covers **Zurich**, our MPL (Management / Professional Liability) carrier. It's a **Day 10**
+monthly deliverable for the US entity (`Coalition, Inc`). The otc script builds it in its own pass:
+the Day 10 route with Zurich switched on (`/bdx/day10/<MPL Master file name>?zurich=true`). That pass writes **three**
+files to Downloads:
 
-Zurich is our **MPL** book (Management / Professional Liability) — **not** the cyber book. The reported subsidiary entity is **Coalition, Inc** (US), and Zurich is reported on the **Day 10** cadence.
+```
+Zurich Account Current File - M.YYYY (internal).xlsx
+ZurichPremiumDataFileResultsMYYYY (internal).xlsx     <- two sheets: Premium, Crime
+Day 10 Control - Zurich - YYYY-MM-DD.csv
+```
 
-> **Note:** Zurich is the carrier with the thinnest automation in the codebase. There is **no Zurich-specific validation class** and **no Zurich record-level QA checks** (unlike Chaucer, Fortegra, HDI, and Hartford). Read `# Current Pending / Known Gaps` carefully — for Zurich you must eyeball the derivation formulas and coverage tie-outs by hand, because nothing checks them automatically.
+The analyst then makes the **two files that go to Zurich** by hand from the "(internal)" ones
+(steps 19-22):
 
-The single most important difference from the cyber carriers: **Zurich is not pulled from a standalone NetSuite "Account Current" saved search.** Zurich is reported off the **MPL Master File**. See `# Reports`.
+```
+Zurich Account Current File - M.YYYY.xlsx
+ZurichPremiumDataFileResultsMYYYY.xlsx               <- two sheets: Premium, Crime
+```
 
----
+The month in the file names is **today minus 15 days**, with no leading zero. A build on
+2026-11-10 lands on 2026-10-26, so the files are `Zurich Account Current File - 10.2026 (internal).xlsx`
+and `ZurichPremiumDataFileResults102026 (internal).xlsx`. The control file takes today's date:
+`Day 10 Control - Zurich - 2026-11-10.csv`.
 
-# Sources
+> Note: the two year stamps aren't worked out the same way. The Premium workbook uses the year of
+> "today minus 15 days". The Account Current file uses **today's** year. They only differ for the
+> December file built in January. A build on 2027-01-11 writes `Zurich Account Current File - 12.2027 (internal).xlsx`
+> next to `ZurichPremiumDataFileResults122026 (internal).xlsx`. Name the sent file
+> `12.2026` by hand.
 
-Below are the current sources required to complete the Zurich BDX File.
+**What's in the files.**
 
-## Primary source — MPL Master File
+- The **Account Current file** is the NetSuite Zurich Account Current export, cut to 15 columns.
+  Every transaction with a surcharge gets an extra `Surcharge` row.
+- The **Premium / Crime workbook** is the two Looker Zurich reports. Each one gets an `Internal ID`
+  looked up from the NetSuite transaction report. The Premium sheet also gets a few cleanups.
+- Both are cut down to the transactions on the month's **MPL Master File**.
 
-- **MPL Master File** — the file named `MasterFile-MPL`, on its `master` tab. This is the primary source for the Zurich BDX. There is no separate Zurich Account Current saved search.
+No limits, quota share or commission math is done. Zurich takes 100% (`Zurich Quota Share` is 1
+on every row), and the premium and commission amounts go out as NetSuite and Looker exported them.
 
-The relevant columns on the `master` tab are:
+**What changed recently.** In the last three months the only committed change to the Zurich code
+was d5d3068 (2026-10-09). It changed the control file's Premium `Count` to count
+`Netsuite Transaction ID`, because the old `Transaction ID` lookup could crash the run (see
+[Tie out against the Zurich control file](#tie-out-against-the-zurich-control-file)). The same
+commit made the older `/zurich/us` route pass the transaction report. Two more changes are still
+uncommitted in the working tree:
 
-- `Zurich Quota Share`
-- `Reported - Zurich`
-- `Reported - Zurich Date`
-- `Zurich % Commission to Coalition` (commission header)
+- the Master gate now reads `Policy Subsidiary`, and falls back to `Subsidiary [Agency Customer]`
+  (step 1)
+- the Looker `... Id` headers are renamed to `... ID` (steps 10 and 17)
 
-The "Zurich happy path" in the workflow is straightforward: for **US-subsidiary MPL rows with a positive `Zurich Quota Share`**, mark `Reported - Zurich` = `Yes` and stamp the **Day-10 report date** into `Reported - Zurich Date`. Those are the rows that belong in this month's BDX.
-
-## NetSuite
-
-- **Limits Report** (NetSuite saved search) — used to tie out and format the coverage / limit columns. The Vantage example uses `searchid=8180`:
-  https://5118830.app.netsuite.com/app/common/search/searchresults.nl?searchid=8180
-
-> **Note:** NetSuite saved searches are typically set to filter `Modified Date` within the previous day. Edit the search, remove that filter, go to Preview, then Run, before exporting.
-
-## Looker
-
-- **Industries Report** (Looker) — used by the cyber book for industry codes and policyholder info (`Quote N Employees` → `Employee Count`, `Excess Attachment Point` → `Attachment Point`, joined on `Transaction ID`):
-  https://thecoalitionworkshop.looker.com/looks/4136?toggle=dat,vis
-- **Endorsement Report** (Looker) — used by the cyber book to derive `Package Keys`:
-  https://thecoalitionworkshop.looker.com/looks/3073
-
-> **Note:** The Industries and Endorsement Looker lookups are part of the **cyber** book workflow. It is **not confirmed** that they apply to the MPL / Zurich book. Do not assume they do — see `# Current Pending / Known Gaps`.
-
-## Other
-
-- **OTC Commission Rate Google Sheet** (the "OTC sheet", maintained by Emily + the OTC team) — the source of truth for the Coalition Commission %:
-  https://docs.google.com/spreadsheets/d/1yHG90_XFwbneIrGhwgpDMNjelcn2BK90j36lu5BEijo/edit?gid=1587427731#gid=1587427731
-
----
+This page was tied out against the October 2026 files (built 2026-11-10).
 
 # Reports
 
-## MPL Master File (primary)
+## Netsuite
 
-- **Source system:** the `MasterFile-MPL` workbook, `master` tab.
-- **Used for:** this is the spine of the Zurich BDX. Select the rows that are US-subsidiary (`Coalition, Inc`) MPL transactions with a positive `Zurich Quota Share`, mark `Reported - Zurich` = `Yes`, and stamp the Day-10 report date into `Reported - Zurich Date`.
-- **Join key:** `Internal ID` (used to join the Limits Report and any other lookups back onto the master rows).
-- **Key columns:** `Zurich Quota Share`, `Reported - Zurich`, `Reported - Zurich Date`, `Zurich % Commission to Coalition`.
+- **[Zurich Account Current](https://5118830.app.netsuite.com/app/common/search/searchresults.nl?searchid=6188&whence=)**
+  (saved search 6188, exports as `ZurichAccountCurrentSTMResults<n>.csv`, for example
+  `ZurichAccountCurrentSTMResults88.csv`). This is the spine of the Account Current file. It's
+  inception to date, so it has the whole Zurich book (14,966 rows in the October 2026 pull), and
+  the Master gate cuts it down to the month. It has **23 columns**:
 
-## Limits Report (NetSuite)
+  ```
+  Internal ID, Transaction ID, DMS Number, Producer Code, Policy Symbol, Policy Number, Module,
+  Transaction Effective Date, Month Reported, Insured Name [Customer Name], Insured Name,
+  Transaction Type, Gross Premium, Coalition Commission %, Coalition Commission $,
+  Net Premium Amount, Zurich Quota Share, Zurich % Commission to Coalition,
+  Zurich $ Commission to Coalition, Zurich Bound Premium, Account Current Month End,
+  Binder Edit/Soft Delete Complete, Surcharge Total
+  ```
 
-- **Source system:** NetSuite saved search (Vantage uses `searchid=8180`).
-- **Used for:** coverage / limit tie-out and formatting. Pulled coverages are at the aggregate transaction level, so they must be multiplied by the Zurich quota share and sign-aligned to `Total Bound Premium` (see `# Formatting`).
-- **Join key:** `Internal ID`.
+  Nothing is looked up onto it. The script takes the **most recently modified** file in Downloads
+  whose name starts with `ZurichAccountCurrentSTMResults` (last 30 days only).
 
-> **Note:** The standard Limits Report lists the **cyber** coverage columns (reproduced in `# Formatting` as a reference). MPL has its own coverage / limit fields, which are **not** the same list. Confirm the MPL coverage fields with the OTC / MPL team before relying on the cyber list — see `# Current Pending / Known Gaps`.
+- **Transaction report** (exports as
+  `DataQualityDailyTransactionCheckAllTransactionsSTMResults<n>.csv`; the saved search link isn't
+  recorded in the code). It supplies `Internal ID` for both Looker sheets. It's very large (about
+  1 GB in November 2026), and you only need two of its columns: `Internal ID` and
+  `-------------Transaction ID-------------` (the dashes are part of the header).
 
-## Industries Report / Endorsement Report (Looker) — applicability unconfirmed
+  For the lookup (Vlookup, Xlookup, Index-Match, etc.), go from the Looker report's
+  **`Netsuite Transaction ID`** against the transaction report's
+  **`-------------Transaction ID-------------`**. The key names are different on the two sides.
+  Bring back `Internal ID`.
 
-- **Source system:** Looker.
-- **Used for (cyber book):** the Industries Report supplies `Employee Count` / `Attachment Point`; the Endorsement Report supplies `Package Keys`.
-- **Join key (cyber book):** `Transaction ID`.
+  It's an **inner** match. A Looker row whose ID isn't in the transaction report is **dropped**,
+  not left blank. Watch for duplicates too. The November 2, 2026 export had 104 transaction IDs
+  listed twice, and if one of yours is among them the lookup would double that Looker row. None of
+  the October 2026 rows hit one.
 
-> **Note:** These two Looker lookups are documented here only because they are part of the cyber workflow. Whether they feed the MPL / Zurich file at all is **unconfirmed**. Do not pull or join them into the Zurich file until confirmed — see `# Current Pending / Known Gaps`.
+  The script takes the most recently modified `DataQualityDailyTransactionCheckAllTransactionsSTMResults*`
+  file in Downloads (last 30 days only). Two exports often land in the same second. For the
+  October 2026 build it took `...Results0.csv`, which was one second newer than `...Results481.csv`.
 
----
+## Looker Reports
+
+Both Looker reports are named "(need to remove first 3 columns before sending to carrier)". The
+"first 3 columns" are the first three **named** columns: `Netsuite Transaction ID` and the two
+date columns. The script **keeps** them, which is why its file is the "(internal)" one. You
+remove them by hand for the sent file (step 20).
+
+Both exports also start with an **unnamed column of Looker row numbers** (1, 2, 3, ...). The script
+keeps it too, and it comes out headed `Unnamed: 0` in the internal workbook.
+
+- **[Exec Risks Zurich Premium Report](https://thecoalitionworkshop.looker.com/looks/3064?toggle=det,fil)**
+  (look 3064, exports as `Exec Risks Zurich Premium Report (need to remove first 3 columns before sending to carrier) <YYYY-MM-DDTHHMM>.xlsx`,
+  for example `... 2026-11-06T1732.xlsx`). This becomes the **Premium** sheet: one row per
+  transaction, 93 columns including the row-number column. The columns start:
+
+  ```
+  (row number), Netsuite Transaction Id, Policy Issued Date Date, Transaction Creation Date Date,
+  Transaction Id, Transaction Number, Zurich Company Number, Policy Type, Policy Number, Module,
+  Products, Total Price, Direct Commission, Transaction Description, ...
+  ```
+
+  `Transaction Id` here is the **short** form, without the last segment: `MPL 0312509-04-1000`,
+  where `Netsuite Transaction Id` reads `MPL 0312509-04-1000-RN`.
+
+- **[Exec Risks Zurich Crime Premium Report](https://thecoalitionworkshop.looker.com/looks/3063?toggle=det)**
+  (look 3063, exports as `Exec Risks Zurich Crime Premium Report (need to remove first 3 columns before sending to carrier) <YYYY-MM-DDTHHMM>.xlsx`).
+  This becomes the **Crime** sheet. It has 10 columns:
+
+  ```
+  (row number), Netsuite Transaction Id, Transaction Creation Date Date, Policy Issued Date Date,
+  Transaction Id, Transaction Number, Form Code, Exposure, Premium, Deductible
+  ```
+
+  The two date columns are in the **opposite order** from the Premium report. It has **several
+  rows per transaction**, one per crime form code, so its `Netsuite Transaction Id` repeats. That's
+  expected. Don't de-duplicate it.
+
+The script picks these by name: the most recently modified file in Downloads starting with
+`Exec Risks Zurich Premium Report` or `Exec Risks Zurich Crime Premium Report` (last 30 days only).
+
+> Note: the Looker exports flip between `Netsuite Transaction Id` / `Transaction Id` (November
+> 2026) and `... ID` (October 2026). Treat them as the same columns. Steps 10 and 17 rename them to
+> `ID`.
+
+## Master File
+
+- **MPL Master File** for the reporting month: the `Master` sheet of
+  `Masterfile-MPL-<M>.<YYYY>-<YYYY-MM-DD>.xlsx` in that month's Account Current folder (for
+  example `Account Current/2026-10/Masterfile-MPL-10.2026-2026-11-01.xlsx`). If the script can't
+  find it there, it tries the month before. Use the **MPL** Master, not the Cyber one. The Cyber
+  Master has no `Zurich Quota Share` column.
+
+  It's lookup only. Its one job is the **Master gate** (step 1): the list of `Internal ID`s that
+  belong in this month's files. All three sheets are cut to that list by **`Internal ID`** (Master)
+  against **`Internal ID`** (the Account Current export, or the Internal ID you looked up onto the
+  Looker sheets in step 15).
+
+  > Note: the gate doesn't look at `Reported - Zurich`. It only uses the quota share and the
+  > subsidiary.
+
+## Not used for Zurich
+
+The Limits Report, the Industries and Endorsement Looker reports and the OTC commission sheet
+**aren't used** for Zurich. Neither are limit formatting, quota share math or column renames. An
+older version of this page listed them.
 
 # Formatting
 
-These are the transformations the analyst performs by hand in Excel. Because there is no Zurich validation class, treat every step here as something you must verify manually.
+Work through these in order. Steps 1-8 build the Account Current file and steps 9-18 build the
+Premium / Crime workbook. Steps 19-22 make the sent copies, and they aren't in the code.
 
-1. **Select the Zurich rows.** On the `master` tab of `MasterFile-MPL`, filter to US-subsidiary (`Coalition, Inc`) MPL rows with a **positive `Zurich Quota Share`**. These are the BDX rows. Set `Reported - Zurich` = `Yes` and stamp the **Day-10 report date** into `Reported - Zurich Date`.
+## The Master gate (used by every sheet)
 
-2. **Date format.** Format all date columns to `m/d/yyyy h:mm:ss` (Python `%m/%d/%Y %-H:%M:%S`). For example, `3/31/2026` → `3/31/2026 0:00:00`. Apply to the date columns present in the Zurich file (e.g. `Date Created`, `Policy Effective Date`, `Policy Expiration Date`, `Transaction Effective Date`, `Transaction Effective (Bind) Date`, `Account Current Month End`, and the Zurich report date).
+1. **Build the Master gate list.** On the MPL Master File's `Master` sheet, keep the rows where:
 
-3. **Zip code format (US — applies to Zurich).** `Insured Zip Code` and `Broker Zip Code` must be the full 5-digit code with leading zeros (e.g. `531` → `00531`). Zurich is a US book, so this applies.
+   - `Zurich Quota Share` is greater than 0, **and**
+   - the subsidiary is exactly `ProForma : GAAP : MGA Consolidation : Coalition, Inc`.
 
-4. **Percentage fields.** `Zurich Quota Share %`, `Coalition Commission %`, and any `Broker Commission %` must show two decimals with a trailing `%` (e.g. `0.321` → `32.10%`).
+   For the subsidiary, use `Policy Subsidiary`. Where it's blank or `0`, use
+   `Subsidiary [Agency Customer]` from the same row. On a Master with only one of the two columns,
+   use that one for every row. Copy the `Internal ID`s of the rows that pass. That's the gate list.
 
-5. **Coverage / limit fields.** For each coverage / limit column:
-   - empty cells coalesce to `0`;
-   - values are integers, no decimals (`10000.0` → `10000`);
-   - if coverages are pulled at the aggregate transaction level from NetSuite, multiply each by the Zurich quota share;
-   - align each coverage's sign to the sign of `Total Bound Premium` (if TBP is negative, the coverages must be negative, and vice versa).
+   In October 2026 all 262 Master rows passed (every one is quota share 1, US).
 
-   > **Note:** It is cleaner to do the coalesce / integer / sign-align work once on the Limits Report and use it as the source of truth, then multiply by the quota share. **But:** the cyber limits list (below) is the cyber reference — MPL has its own coverage fields. Confirm the MPL field list before applying this blindly (see Known Gaps).
+   > Note (uncommitted): the `Policy Subsidiary` fallback is in the working tree but not committed.
+   > The committed code reads `Subsidiary [Agency Customer]` only. The October 2026 Master in Google
+   > Drive had that column renamed to `Policy Subsidiary` after the run, so the committed code
+   > fails on it. The Downloads copy from November 2 still has `Subsidiary [Agency Customer]`. Both
+   > give the same 262 rows.
 
-6. **Retro Short Date.** If `Retro Short Date` holds the `1900-01-00` value, blank it out — that value breaks the load. The 1970 value loads fine, so leave it.
+## The Account Current file
 
-7. **Confirm the commission rate manually.** There is **no** OTC commission-rate auto-check for Zurich. Confirm the Coalition Commission % by hand against the OTC sheet (link in Sources). Do not assume a rate.
+2. **Apply the Master gate.** On the Zurich Account Current export, keep only the rows whose
+   `Internal ID` is on the gate list. In October 2026 that took 14,966 rows down to 262.
 
-8. **Save as CSV.** The file is built in Excel but **sent as CSV**. Use `Save As` → CSV directly from the Excel file so the text formatting (leading zeros, `%`, dates) is preserved. Do **not** reopen the CSV and resave, or you will lose the formatting.
+   The script does this last, after steps 3-6. It's a pure row filter on `Internal ID`, and the
+   surcharge rows in step 3 carry their parent's `Internal ID`, so doing it first gives the same
+   file with far fewer rows to work on.
 
-## Manual sanity-check formulas (no automated check exists for Zurich)
+3. **Add a surcharge row for every transaction with a surcharge.** For each row whose
+   `Surcharge Total` isn't 0, add a **new row** that copies it, with these changes:
 
-Because there is no Zurich QA class, verify these relationships yourself (the cyber carriers' script tolerance is ±0.02):
+   | Column | Surcharge row |
+   |---|---|
+   | `Transaction ID` | the original ID with `-surcharge` added, e.g. `MPL 0533536-01-1001-E-surcharge` |
+   | `Transaction Type` | `Surcharge` |
+   | `Gross Premium` | the row's `Surcharge Total` |
+   | `Coalition Commission $` | `0` |
+   | `Net Premium Amount` | the row's `Surcharge Total` |
 
-- **Zurich Bound Premium** = `Total Bound Premium` × `Zurich Quota Share %`
-- **Zurich Net Premium** = (`TBP` × `Quota Share`) × (1 − `Coalition Commission %`)
-- **Zurich Commission to Coalition** = `Zurich Bound Premium` × `Coalition Commission %`
-- **Net Premium** = `TBP` × (1 − `Coalition Commission %`)
-- **Limit signature** must match the `Total Bound Premium` sign (a `0` base limit is fine).
-- **Transaction ID** must not be blank / `nan`.
-- **TRIA** (US): if `Total TRIA` is `0` then the Zurich TRIA must also be `0`, and vice versa.
+   Every other column (`Internal ID`, `DMS Number`, `Producer Code`, `Policy Symbol`,
+   `Policy Number`, `Module`, `Transaction Effective Date`, `Month Reported`,
+   `Insured Name [Customer Name]`, `Coalition Commission %`) is copied as it is. The original row
+   stays unchanged too. Its `Gross Premium` doesn't include the surcharge. Negative surcharges (on
+   cancellations) keep their sign.
 
-## The limits (cyber reference list — confirm MPL equivalents)
+   In October 2026 there were 41 surcharge rows, totalling 262.00.
 
-The coverage formatting in step 5 applies to these columns for the cyber book. **For MPL, treat this as a reference only** and confirm the actual MPL coverage fields with the OTC / MPL team.
+   > Note: the code tests "not equal to 0", so a **blank** `Surcharge Total` would also get a
+   > surcharge row, with a blank amount. NetSuite exports 0 rather than blank, so this hasn't
+   > happened. If you ever see a blank, treat it as 0 and tell whoever owns the script.
 
-```
-limits = (
-    "Network and Information Security",
-    "Regulatory Fines and Penalties",
-    "Multimedia Content",
-    "PCI Fines and Assessments",
-    "Breach Response",
-    "Breach Response Costs",
-    "Crisis Management and Public Relationship",
-    "Cyber Extortion",
-    "Business Interruption And Extra Expense",
-    "Digital Asset Restoration",
-    "Funds Transfer Fraud",
-    "Reputation Repair",
-    "BI/PD - Third Party",
-    "BI/PD - First Party",
-    "Pollution",
-    "Systems Integrity Restoration",
-    "Computer Replacement",
-    "Technology E&O",
-    "Service Fraud",
-    "Reputational Harm Loss",
-    "Proof of Loss Preparation Expenses",
-    "Invoice Manipulation Sublimit",
-    "Phising Sublimit",
-    "Funds Transfer Liability Sublimit",
-    "Criminal Reward Sublimit",
-    "Court Attendance Sublimit",
-    "MPL Sublimit",
-    "Aggregate Total Limit",
-    "Total Limit",
-    "Vantage Limit of Liability",
-    "SIR / Attachment Point",
-    "Breach Response Separate Limit",
-    "DBI Security Failure",
-    "DBI Voluntary Shutdown",
-    "DBI Systems Failure",
-    "Contingent Business Interruption (CBI)",
-    "CBI Security Failure",
-    "CBI System Failure",
-    "CBI Voluntary Shutdown",
-    "CBI Non IT Security Failure",
-    "CBI Non IT System Failure",
-    "Missed Bid",
-    "Corrective Action Plan",
-    "Enhanced Privacy",
-    "Per Event Limit",
-    "Non-IT Vendor CBI",
-    "Attachment Point"
-)
-```
+4. **Cut to the 15 delivered columns, in this order:**
 
----
+   ```
+   Internal ID, Transaction ID, DMS Number, Producer Code, Policy Symbol, Policy Number, Module,
+   Transaction Effective Date, Month Reported, Insured Name [Customer Name], Transaction Type,
+   Gross Premium, Coalition Commission %, Coalition Commission $, Net Premium Amount
+   ```
+
+   That deletes these eight: `Insured Name` (the long name with the account UUID),
+   `Zurich Quota Share`, `Zurich % Commission to Coalition`, `Zurich $ Commission to Coalition`,
+   `Zurich Bound Premium`, `Account Current Month End`, `Binder Edit/Soft Delete Complete` and
+   `Surcharge Total`. Build the surcharge rows (step 3) **before** you delete `Surcharge Total`.
+
+5. **Stack and sort.** Put the surcharge rows under the original rows, then sort the whole sheet by
+   `Policy Number`, smallest to largest.
+
+   > Note: the script's sort doesn't keep a fixed order for rows with the **same** policy number,
+   > so the rows inside one policy can come out in a different order from Excel's sort. That
+   > doesn't matter for the tie-out. Compare by `Transaction ID`, not by row position.
+
+6. **`Transaction Type`: the soft delete pass.** Only cells that read exactly `soft delete` change:
+
+   - `Gross Premium` **negative** → `Cancellation - Flat`
+   - anything else (positive, or exactly 0) → `Endorsement`
+
+   Everything else stays as it is: `Issuance`, `Endorsement`, `Cancellation - Flat`,
+   `Cancellation - Pro-Rated`, `Reinstatement` and the new `Surcharge` rows. There's **no**
+   binder edit pass on this file. (October 2026 had no `soft delete` rows left after the gate.)
+
+7. **Leave the values as exported.** Don't reformat or recalculate anything:
+
+   - the dates stay as NetSuite's text, `m/d/yyyy` (for example `10/15/2026`)
+   - `Coalition Commission %` stays as text with a `%`, for example `30.0%`
+   - `Module` is usually blank
+   - `Coalition Commission $` and `Net Premium Amount` stay as NetSuite worked them out
+
+8. **Save** as `Zurich Account Current File - M.YYYY (internal).xlsx` (see the Overview for the
+   month and year). One sheet, `Sheet1`, no index / row-number column. October 2026: 303 rows (262
+   transactions + 41 surcharge rows).
+
+## The Premium / Crime workbook
+
+9. **Open the Premium report export.** Leave the unnamed row-number column in column A. The
+   internal file keeps it, headed `Unnamed: 0`.
+
+10. **Fix the two headers** if they end in `Id`: `Netsuite Transaction Id` → `Netsuite Transaction ID`,
+    and `Transaction Id` → `Transaction ID`.
+
+11. **`Direct Commission`**: set it to `0.3` on every row. (The export already says 0.3. The script
+    overwrites it anyway.)
+
+12. **`Insured Name [Customer Name]`: strip the account suffix.** The script splits the name on
+    every `-`:
+
+    - **no `-`** → leave the name alone
+    - **exactly one `-`** → keep only the text **before** it
+    - **two or more `-`** → delete the text after the **last** `-` (and that `-`). Keep the rest,
+      including any trailing space.
+
+    So `Selective, Inc.  - ACCOUNTS-C-78f61c9f-8562-456c-a83b-2666e892f3ee` becomes
+    `Selective, Inc.  - ACCOUNTS-C-78f61c9f-8562-456c-a83b`, and a blank name becomes `Missing`.
+
+    > Note: this rule also cuts **real** hyphenated names, and the cut names went out to Zurich
+    > that way. In October 2026: `Mid-West Moving & Storage Inc` → `Mid`, `Partners Co-Op Services`
+    > → `Partners Co` (3 rows), `R-W Purchasing Partners, Inc.` → `R`, `Manu-Force, Corp.` → `Manu`,
+    > and `Atomic Management LLC - Cermak Rooftop` → `Atomic Management LLC ` (trailing space).
+    > Reproduce it to tie out. Raise it with the script owner before "fixing" it on a sent file.
+
+13. **`Transaction Description`: the soft delete pass.** Every cell that reads exactly
+    `soft delete` becomes `Endorsement`, **whatever the sign** of `Total Price`. (This is not the
+    Account Current rule in step 6: Zurich's premium file never gets `Cancellation - Flat` from a
+    soft delete.)
+
+14. **`Transaction Description`: the binder edit pass.** Split `Netsuite Transaction ID` on `-` and
+    look at the **last** segment. If it's exactly `BE1`, `BE3` or `BE5`, **and** `Total Price` isn't
+    0, **and** the description isn't already `Endorsement`, set it to `Endorsement`. A `Total Price`
+    of exactly 0 is left alone, and so is any other suffix (`BE0`, `BE2`, `RN`, `E`). Do this after
+    step 13.
+
+    October 2026 had no binder edits after the gate. The 262 rows were all `-RN` (194) or `-E` (68).
+
+15. **Look up `Internal ID`** from the transaction report: Premium report's
+    `Netsuite Transaction ID` against the transaction report's
+    `-------------Transaction ID-------------`, as described under Reports. Insert it as **column
+    B**, right after the row-number column. Then **delete every row that found no match**.
+
+16. **Apply the Master gate** (step 1): keep only the rows whose `Internal ID` is on the gate list.
+    Keep Looker's row order. Don't sort. October 2026: 14,334 rows in the export, 262 after the gate.
+
+17. **Build the Crime sheet the same way, minus the cleanups.** Open the Crime report export, fix the
+    two `Id` headers (step 10), look up `Internal ID` into column B and drop the no-matches
+    (step 15), then apply the Master gate (step 16). **Nothing else changes** on the Crime sheet: no
+    `Direct Commission`, no name cleanup and no description passes. Keep every form-code row.
+    October 2026: 30,844 rows in the export, 561 after the gate.
+
+18. **Save both sheets in one workbook**, `Premium` first and `Crime` second:
+    `ZurichPremiumDataFileResultsMYYYY (internal).xlsx`, with no index column. October 2026:
+    Premium 262 rows × 94 columns, Crime 561 rows × 11 columns.
+
+## The files sent to Zurich (by hand)
+
+The script stops at the "(internal)" files. These steps are what the analyst did to make the sent
+files in August, September and October 2026.
+
+19. **Account Current: send it as it is.** Save a copy of the internal file without ` (internal)` in
+    the name: `Zurich Account Current File - M.YYYY.xlsx`. The values don't change. The October 2026
+    sent file matched the internal one cell for cell, and so did August's and September's.
+
+20. **Premium and Crime: remove the Looker columns.** On **each** sheet:
+
+    1. Delete the row-number column (`Unnamed: 0`).
+    2. Replace the short `Transaction ID` with the full NetSuite ID. Copy the
+       `Netsuite Transaction ID` values over the `Transaction ID` column, so
+       `MPL 0312509-04-1000` becomes `MPL 0312509-04-1000-RN`.
+    3. Delete the first three Looker columns: `Netsuite Transaction ID`, `Policy Issued Date Date`
+       and `Transaction Creation Date Date`. On the Crime sheet the two dates are the other way
+       round.
+
+    Keep `Internal ID`. Each sheet then starts `Internal ID, Transaction ID, Transaction Number, ...`.
+    That's 90 columns on Premium and 7 on Crime
+    (`Internal ID, Transaction ID, Transaction Number, Form Code, Exposure, Premium, Deductible`).
+    Rows and their order don't change.
+
+21. **Check the surcharge breakdown on the Premium sheet.** On every row, the surcharge columns
+    should add up to `Surcharge Total`. Those columns are `Admin Fee` through
+    `West Virgina Surcharge`, plus the Florida columns `FL482`, `FL582` and `FL682`. `FL682` is
+    the very last column, and Florida surcharges sit only in those three. On New Jersey rows the
+    check comes down to `Prop Liab Ins Guaranty Assn Surcharge (PLIGA)` = `Surcharge Total`.
+
+    In October 2026 one row didn't add up, and it was corrected by hand on the sent file only.
+    `MPL 0643572-02-1001-E` (NJ, `Surcharge Total` 7) had PLIGA changed from 5 to 7. That was the
+    only value change between the internal and sent Premium sheets, and afterwards every row added
+    up. Don't change `Surcharge Total` itself, because it feeds the control file.
+
+22. **Save** as `ZurichPremiumDataFileResultsMYYYY.xlsx` (Excel, both sheets, no index column).
 
 # Renames and Deletions
 
-## Remove Columns
+## Renames
 
-Remove the following columns if they are present in the file:
+- Looker `Netsuite Transaction Id` → `Netsuite Transaction ID` and `Transaction Id` →
+  `Transaction ID`, on both Looker sheets (steps 10 and 17).
+- On the sent Premium / Crime sheets, the `Transaction ID` column holds the full NetSuite ID
+  (step 20).
 
-1. `Quote Coalition Policy Number`
-2. `Internal ID.1`
-3. `Reputational Harm Loss.1`
+There are no other renames. The columns go out under the names NetSuite and Looker use.
 
-## Final Column Renames
+## Deletions
 
-- `SIR / Attachment Point` → `SIR`
-- `Run-Off` → `Run Off [Y/N]`
-- `Run-Off Start Date` → `Run Off Start Date`
-- `Run-Off End Date` → `Run Off End Date`
+- Account Current rows not on the Master gate list (step 2).
+- The eight Account Current columns in step 4.
+- Looker rows with no match in the transaction report (step 15), and rows not on the gate list
+  (steps 16-17).
+- Sent copies only: the row-number column, `Netsuite Transaction ID`, `Policy Issued Date Date`
+  and `Transaction Creation Date Date` on both Looker sheets (step 20).
 
----
+## Output
 
-# Current Pending / Known Gaps
+```
+Zurich Account Current File - M.YYYY (internal).xlsx     <- script; Sheet1, 15 columns
+ZurichPremiumDataFileResultsMYYYY (internal).xlsx         <- script; Premium (94 cols), Crime (11 cols)
+Day 10 Control - Zurich - YYYY-MM-DD.csv                  <- script
+Zurich Account Current File - M.YYYY.xlsx                <- sent; same as internal
+ZurichPremiumDataFileResultsMYYYY.xlsx                    <- sent; Premium (90 cols), Crime (7 cols)
+```
 
-This is the most important section for Zurich. It has the least code coverage of any carrier, so the manual process carries more risk here than elsewhere. Treat each item below as something you must confirm yourself.
+The October 2026 files are filed in `Account Current/2026-10/Day 10/`, and the control file is in
+its `Support` subfolder.
 
-## No automated per-record validation
+## Tie out against the Zurich control file
 
-There is **no Zurich-specific validation class and no Zurich record-level QA checks** in the codebase — unlike Chaucer, Fortegra, HDI, and Hartford, which each have automated per-record checks. For Zurich:
+The Zurich Day 10 run writes `Day 10 Control - Zurich - <today>.csv` with two columns:
 
-- Nothing verifies the derivation formulas automatically. **Eyeball them by hand** using the manual sanity-check formulas in `# Formatting` (Bound = TBP × Quota Share, Net Premium, Commission to Coalition, etc.).
-- Nothing checks limit-sign alignment, blank `Transaction ID`, or TRIA consistency for Zurich. Verify these manually.
-- When in doubt, fall back on the **general shared formatting rules** in `# Formatting`; there are no Zurich-specific overrides in code to lean on.
+- **`Zurich - AC`** (the Account Current file):
+  - `Bound Premium` = sum of `Gross Premium` on the rows whose `Transaction Type` is **not**
+    `Surcharge`
+  - `Surcharge` = sum of `Gross Premium` on the `Surcharge` rows
+  - `Count` = count of `Transaction ID`, surcharge rows included
+- **`Zurich - Premium`** (the `Premium` sheet):
+  - `Bound Premium` = sum of `Total Price`
+  - `Surcharge` = sum of `Surcharge Total`
+  - `Count` = count of non-blank **`Netsuite Transaction ID`**
 
-## No commission-rate auto-check
+The `Premium` count uses `Netsuite Transaction ID` (commit d5d3068, October 2026). The Looker
+report's own `Transaction ID` is the short ID, and its header has come through as
+`Transaction Id`. Before that fix the script looked for `Transaction ID` and stopped whenever the
+header didn't match. By then the Account Current file and the Premium / Crime workbook had already
+been written, but the control file hadn't. So an older month may have no Zurich control file to
+tie to. August and September 2026 do have one.
 
-There is **no OTC commission-rate auto-check for Zurich**. The analyst must confirm the Coalition Commission % manually against the OTC sheet (link in Sources). Do not fabricate or assume a rate.
+October 2026 (`Day 10 Control - Zurich - 2026-11-10.csv`):
 
-## MPL coverage / limit fields are not the cyber list
+| Field | Zurich - AC | Zurich - Premium |
+|---|---|---|
+| Bound Premium | 577,885.00 | 578,147.00 |
+| Surcharge | 262.00 | 262.00 |
+| Count | 303 | 262 |
 
-The limits list reproduced in `# Formatting` is the **cyber** book's coverage list. MPL (Management / Professional Liability) has its **own** coverage / limit fields, which differ. **Confirm the MPL coverage / limit field list with the OTC / MPL team** before applying the coverage formatting (coalesce, integer, quota-share multiply, sign-align) — do not assume the cyber columns are correct for Zurich.
+How the numbers fit together, so you can check them:
 
-## Looker lookups — applicability to MPL unconfirmed
+- Premium `Total Price` **includes** the surcharge, and AC `Gross Premium` doesn't. So Premium
+  `Bound Premium` = AC `Bound Premium` + `Surcharge` (577,885 + 262 = 578,147).
+- AC `Count` = the number of Master rows + the surcharge rows (262 + 41 = 303). Premium `Count` =
+  the number of Master rows (262).
+- The MPL Master's own totals should match: `Total Bound Premium` = AC `Bound Premium`
+  (577,885), and `Surcharge Total` = 262. The analyst records this on the Master's `Tie Out` sheet.
 
-The **Industries Report** and **Endorsement Report** Looker lookups are part of the **cyber** workflow. It is **not confirmed** whether either feeds the MPL / Zurich file:
+Only chase a premium difference if it is **more than $0.05**.
 
-- It is unknown whether MPL rows carry `Employee Count` / `Attachment Point` from the Industries Report.
-- It is unknown whether MPL needs `Package Keys` from the Endorsement Report. (Even for cyber, package keys are a JSON payload that is hard to extract by hand.)
+## Anything else
 
-Confirm with the OTC / MPL team before pulling or joining either Looker report into the Zurich file.
+**Other ways the Zurich files get written.** Two other code paths write files with similar names.
+Don't mistake either one for the Day 10 deliverable:
 
-## Source is the master file, not a saved search — link TBD
+- **`run_zurich_ac` in `src/local.py`**: has **no Master gate**. It writes the whole Account Current
+  as `Zurich Account Current File - M.YYYY (internal).xlsx`, the same name as the Day 10 file, so
+  it overwrites it. It also writes the whole Looker book as
+  `ZurichPremiumDataFileResultsMYYYY (internal) - <today>.xlsx`. The
+  `ZurichPremiumDataFileResults102026 (internal) - 2026-10-28.xlsx` file in Downloads (14,071
+  Premium and 30,283 Crime rows) is one of these.
+- **The `/zurich/us` route**: uses the Master selected in the app and writes
+  `Zurich Account Current File - M.YYYY.xlsx`, which is the sent name, without "(internal)". It
+  also writes the Premium sheet only, as `ZurichPremiumDataFileResultsMYYYY.csv` (no Crime sheet,
+  Looker columns still in). It isn't the sent version either way.
 
-Zurich is reported off the `MasterFile-MPL` `master` tab rather than a dedicated NetSuite Account Current saved search. There is no per-carrier saved-search URL for Zurich.
+**After sending.** The `/reported` route marks the Master rows as reported. It writes
+`Carrier Reporting - Reported Upload - Zurich - <date> - ran <today>.csv` with `Reported - Zurich`
+= `Yes` and `Reported - Zurich Date` (the latest `Date Created` on the Master) for rows with
+`Zurich Quota Share` > 0 and a US `Subsidiary [Agency Customer]`. That route still reads only
+`Subsidiary [Agency Customer]`. It doesn't use the `Policy Subsidiary` fallback in step 1.
 
-> **Note:** Use the production `MasterFile-MPL` workbook; canonical link / location TBD. Confirm with the OTC / MPL team which copy of the master file is authoritative for the reporting month.
+**No automated checks.** There's no Zurich validation class and no record-level QA. The control file
+and the Master `Tie Out` sheet are the checks.

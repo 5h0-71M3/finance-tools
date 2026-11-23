@@ -107,10 +107,27 @@ const $ = (id) => document.getElementById(id);
 const fmt = (n) => n.toLocaleString();
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
-function picker(field, onPick) {
+// same rule as build.check_filename (the server re-checks): Looker names files after the look's first UMR
+function take(field, file, expected, slot, onPick) {
+  if (!file.name.startsWith(expected)) {
+    const owner = defaults.regions.find((r) => file.name.startsWith(r.umrs[0].slice(0, -4)));
+    const what = owner && !expected.startsWith(owner.umrs[0].slice(0, -4))
+      ? `is a ${owner.name} file but was put in` : "doesn't match";
+    $("error").textContent = `'${file.name}' ${what} the ${slot} slot. Expected a file name starting '${expected.trim()}'.`;
+    $("error").classList.remove("hidden");
+    return;
+  }
+  $("error").classList.add("hidden");
+  files[field] = file; onPick();
+}
+
+function picker(field, onPick, expected, slot) {
   const input = document.createElement("input");
   input.type = "file"; input.accept = ".xlsx,.xls,.csv";
-  input.onchange = () => { if (input.files[0]) { files[field] = input.files[0]; onPick(); } };
+  input.onchange = () => {
+    if (input.files[0]) take(field, input.files[0], expected, slot, onPick);
+    input.value = "";  // so re-picking the same file after a rejection fires onchange again
+  };
   return input;
 }
 
@@ -126,13 +143,14 @@ function newSlot(region) {
     el.appendChild(input);
     refresh();
   };
-  const input = picker(field, render);
+  const prefix = region.umrs[0].slice(0, -4), slot = `${region.name} Looker download`;
+  const input = picker(field, render, prefix, slot);
   el.onclick = () => input.click();
   el.ondragover = (e) => { e.preventDefault(); el.classList.add("over"); };
   el.ondragleave = () => el.classList.remove("over");
   el.ondrop = (e) => {
     e.preventDefault(); el.classList.remove("over");
-    if (e.dataTransfer.files[0]) { files[field] = e.dataTransfer.files[0]; render(); }
+    if (e.dataTransfer.files[0]) take(field, e.dataTransfer.files[0], prefix, slot, render);
   };
   render();
   return el;
@@ -153,7 +171,7 @@ function oldSlot(umr) {
     row.append(btn, input);
     refresh();
   };
-  const input = picker(field, render);
+  const input = picker(field, render, `${umr} `, `last month's ${umr}`);
   render();
   return row;
 }

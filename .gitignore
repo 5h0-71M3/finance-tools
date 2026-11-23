@@ -23,3 +23,6 @@ finance_tools.config.json
 .DS_Store
 
 pipeui.db.bak
+
+# dated pipeui.db backups (real data; never commit)
+pipeui.db.*.bak

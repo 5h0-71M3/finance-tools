@@ -4,11 +4,11 @@ against the file that was sent.
 The "MSIG AUS AC" report (NetSuite search 9357, full history) is joined to the STM Limits,
 Endorsements, STM Transaction Report, Allianz AUS AC (UK format), Endorsement Query, MSIG Australia
 Risk BDX and Master reports. The "MSIG AUS BDX" set (``pipeui_functions/msig_aus/transforms.py``) keeps the month's
-Master rows, ports otc's ``MSIGBDX`` premium fixes and builds MSIG's new written format
-(2026.10.14 field list); ``select_columns`` puts it in MSIG's order, and the report's Output
+Master rows, ports otc's ``MSIGBDX`` premium fixes and builds the layout MSIG agreed on
+(``MSIGAccountCurrentResults - September 2026 (Updated).xlsx``); ``select_columns`` puts it in that order, and the report's Output
 writes ``MSIGAccountCurrentResults - <YYYY>.<MM>.xlsx`` plus a control file (Data → the report →
 Outputs → Build output files). ``setup_pipeline`` creates all of that; ``check`` builds a month
-and diffs it against the file sent in the old layout.
+and diffs it against the file sent (the "(Updated)" one when there is one).
 """
 from __future__ import annotations
 
@@ -23,9 +23,9 @@ AC_REPORT = "MSIG AUS AC"
 AC_SAMPLE = "MSIGAUSAccountCurrentResults101.csv"
 
 FUNCTION_SET = "MSIG AUS BDX"
-SET_MEMBERS = (  # the renewal flag before the gate: it needs each policy's full history
-    "msig_renewal_indicator", "msig_master_gate", "msig_relabel_transactions", "msig_premium_formats",
-    "msig_apply_limits", "msig_new_format_fields",
+SET_MEMBERS = (
+    "msig_master_gate", "msig_relabel_transactions", "msig_premium_formats", "msig_apply_limits",
+    "msig_new_format_fields",
 )
 TRANSFORMS_FILE = "pipeui_functions/msig_aus/transforms.py"
 
@@ -46,6 +46,17 @@ PREPS = {
     "Allianz AUS AC (UK format)": _prep("Addr", T.ADDRESS_FIELDS),
 }
 
+
+def _prep_for(report_name: str) -> dict[str, dict]:
+    """A right-hand report's prep. The UK-format search also makes the Allianz Australia UK-format
+    files (``allianz-intl-bdx``), so its prep renames every column to ``Addr *`` — a superset of
+    ``ADDRESS_FIELDS``, which is all this report reads from it."""
+    if report_name == "Allianz AUS AC (UK format)":
+        from finance_tools.bdx_reports.allianz_intl import aus_uk_prep  # imports this module
+
+        return aus_uk_prep()
+    return PREPS[report_name]
+
 # (report name, sample export, the report's step or None, left column, right column)
 JOINS = (
     ("STM Limits Report", "DataQualityLimitsSTMResults217.csv", None, A.KEY, A.KEY),
@@ -58,10 +69,11 @@ JOINS = (
     ("MSIG Australia Risk BDX", "MSIG Australia Risk BDX 2026-10-09T1616.xlsx",
      "msig_risk_columns", "Coalition Policy Number", "Risk Policy Number"),
 )
-"""Right-hand reports with a step are joined on that step's (prefixed) output, the rest raw."""
+"""Right-hand reports with a step are joined on that step's (prefixed) output, the rest raw. The
+Endorsements join only fed Transaction Description, which the Updated layout dropped; it stays wired."""
 
-# MSIG's written format, in their order (msi_new_written_format, 2026.10.14). The first 49 are the
-# NetSuite search's columns, as sent today. "Insured Name" is listed twice there; it goes out once.
+# MSIG's layout, in their order (MSIGAccountCurrentResults - September 2026 (Updated).xlsx). The first
+# 49 are the NetSuite search's columns, then otc's nine REVENUE_AU_* exemptions, then the rest.
 EXISTING_COLUMNS: tuple[str, ...] = (
     "Internal ID", "Insured Name", "Trading As", "Client ID", "Coalition Policy Number", "Policy Effective Date",
     "Policy Expiration Date", "Policy Product Type", "Policy Product Class", "Transaction Type",
@@ -75,25 +87,13 @@ EXISTING_COLUMNS: tuple[str, ...] = (
     "GWP TAS Premium", "GWP VIC Premium", "GWP WA Premium",
 )
 NEW_COLUMNS: tuple[str, ...] = (
-    "Transaction Description", "Endorsement Effective Date", "Cancellation Effective Date",
-    "Policy Status Indicator", "Renewal of Policy", "Renewal Indicator (Y/N)",
-    "ACT SD Duty Exempt Indicator (Y/N)", "NSW SD Duty Exempt Indicator (Y/N)", "NT SD Duty Exempt Indicator (Y/N)",
-    "Overseas SD Duty Exempt Indicator (Y/N)", "QLD SD Duty Exempt Indicator (Y/N)",
-    "SA SD Duty Exempt Indicator (Y/N)", "TAS SD Duty Exempt Indicator (Y/N)", "VIC SD Duty Exempt Indicator (Y/N)",
-    "WA SD Duty Exempt Indicator (Y/N)", "Distribution Channel (Specify)", "BI/PD - First Party",
-    "BI/PD - Third Party", "Breach Response", "Breach Response Cost", "Business Interruption And Extra Expense",
-    "Computer Replacement", "Court Attendance Sublimit", "Criminal Reward Sublimit",
-    "Crisis Management and Public Relationship", "Cyber Extortion", "Digital Asset Restoration",
-    "Funds Transfer Fraud", "Funds Transfer Liability Sublimit", "Invoice Manipulation Sublimit", "MPL Sublimit",
-    "Multimedia Content", "Network and Information Security", "PCI Fines and Assessments", "Phising Sublimit",
-    "Pollution", "Proof of Loss Preparation Expenses", "Regulatory Fines and Penalties", "Reputation Repair",
-    "Reputational Harm Loss", "Service Fraud", "System Integrity Restoration", "TCPA", "Technology E&O",
-    "GICS Code", "Industry Category", "Industry Name", "N Employees", "Company Revenue", "Agg Limit", "Retention",
-    "Enhanced Waiting Period (Y/N)", "ERP Tail Date", "Excess Layer", "Extended Reporting Period",
-    "Insured Address Line 1", "Insured Address Line 2", "Insured City", "Insured Primary URL", "Insured State",
-    "Insured Zip Code", "Broker Address", "Broker City", "Broker State", "Broker Zip Code",
+    *T.SUBLIMITS,
+    "N Employees", "Company Revenue", "Enhanced Waiting Period (Y/N)", "ERP Tail Date", "Excess Layer",
+    "Extended Reporting Period", "Insured Address Line 1", "Insured Address Line 2", "Insured City",
+    "Insured Primary URL", "Insured State", "Insured Zip Code", "Broker Address", "Broker City", "Broker State",
+    "Broker Zip Code", "GICS Code", "IBC Code", "Industry",
 )
-SENT_COLUMNS: tuple[str, ...] = EXISTING_COLUMNS + NEW_COLUMNS
+SENT_COLUMNS: tuple[str, ...] = EXISTING_COLUMNS + T.EXEMPT_FIELDS + NEW_COLUMNS
 
 OUTPUT = {
     "name": "MSIG Australia",
@@ -133,7 +133,7 @@ def setup_pipeline(client) -> list[str]:
     joined = {s["builtin_config"]["right_source_id"] for s in client.pipeline(sid) if s.get("builtin_type") == "join"}
     for right, step, left_col, right_col in joins:
         if step == PREP:
-            done += _ensure_prep(client, right, PREPS[right["source_name"]])
+            done += _ensure_prep(client, right, _prep_for(right["source_name"]))
         elif step and A._ensure_function_step(client, right["source_id"], fn[step], step):
             done.append(f"attached {step} to {right['source_name']}")
         if right["source_id"] in joined:
@@ -147,8 +147,8 @@ def setup_pipeline(client) -> list[str]:
     set_id = client.save_function_set(
         FUNCTION_SET, [fn[name] for name in SET_MEMBERS],
         "MSIG Australia Day 10 account current: the month's Master rows, otc's MSIGBDX premium fixes, "
-        "and MSIG's new written format (sublimits at MSIG's share, renewal / cancellation / endorsement "
-        "fields, stamp duty exemptions, industry).",
+        "and MSIG's agreed layout (stamp duty exemptions, sublimits at MSIG's share, size, addresses, "
+        "GICS / IBC / industry).",
     )
     if not any(s.get("set_id") == set_id for s in client.pipeline(sid)):
         client.attach_step(sid, set_id=set_id)
@@ -214,19 +214,22 @@ def _report(sources: list[dict]) -> dict:
 
 
 def sent_file(sent_dir: Path, month: str) -> Path | None:
-    """The month's sent file: otc names it ``MSIGAccountCurrentResults - September 2026.xlsx``."""
-    name = pd.Timestamp(f"{month}-01").strftime("MSIGAccountCurrentResults - %B %Y.xlsx")
-    path = sent_dir / name
-    return path if path.exists() else None
+    """The month's sent file: otc names it ``MSIGAccountCurrentResults - September 2026.xlsx``; a
+    re-send in the agreed layout is ``… - September 2026 (Updated).xlsx`` and wins."""
+    stem = pd.Timestamp(f"{month}-01").strftime("MSIGAccountCurrentResults - %B %Y")
+    for name in (f"{stem} (Updated).xlsx", f"{stem}.xlsx"):
+        if (sent_dir / name).exists():
+            return sent_dir / name
+    return None
 
 
 def as_new_format(sent: pd.DataFrame) -> pd.DataFrame:
-    """A file sent in the old layout, with its stamp duty exemption columns under the new names and
-    values (Yes / No → Y / N), so it compares with a build."""
+    """A sent file, comparable with a build: no index column, and a blank stamp duty exemption is
+    'No' (otc leaves a policy the Endorsement Query doesn't cover blank; the build says 'No')."""
     sent = sent.drop(columns=[c for c in sent.columns if c.startswith("Unnamed:")])
-    for field, indicator in T.EXEMPT_INDICATORS.items():
+    for field in T.EXEMPT_FIELDS:
         if field in sent.columns:
-            sent[indicator] = sent.pop(field).map({"Yes": "Y", "No": "N"})
+            sent[field] = sent[field].fillna("No")
     return sent
 
 

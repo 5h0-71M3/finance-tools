@@ -44,6 +44,7 @@ EXAMPLES = {
     "Allianz Denmark AC": "AllianzDenmarkAccountCurrentv2Results839.csv",
     "Fortegra AC": "FortegraAccountCurrentSTMSampleResults425 (1).csv",
     "HDI Canada AC": "HDICanadaResults183.csv",
+    "HDI AUS AC": "HDIAUSAccountCurrentResults589.csv",
     "Aspen AC": "AspenAccountCurrentResults373.csv",
     "Chaucer AC": "ChaucerAccountCurrentSMResults976.csv",
     "Hartford UK AC": "HartfordUKAccountCurrentResults722.csv",

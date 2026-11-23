@@ -65,7 +65,8 @@ BDX_REPORTS: tuple[ReportSpec, ...] = (
     _looker("Endorsements", "Endorsements", "Endorsement Uuid", ("day1", "day5", "day10", "aspen", "lloyds-er"), 3073),
     _looker("Antares (Modded for Cyber)", r"Antares \(Modded for Cyber\)", "Transaction ID", ("day1", "day5"), 4136),
     _looker("MPL - Premium Breakdown", "MPL - Premium Breakdown", "Transaction ID", ("day5", "day10"), 3551),
-    _looker("Germany report for Allianz", "Germany report for Allianz", "Netsuite ID", ("day5", "day10"), 4440),
+    _looker("Germany report for Allianz", r"Germany report for Allianz( \(incl\. Premium\))?", "Netsuite ID",
+            ("day5", "day10"), 4440),  # the look was renamed "(incl. Premium)" in Oct 2026
     # ── Day 1 ─────────────────────────────────────────────────────────────────
     _ns("Vantage AC", "STMVantageAccountCurrentResults", ("day1",), 6490),
     # ── Day 5 ─────────────────────────────────────────────────────────────────
@@ -86,6 +87,7 @@ BDX_REPORTS: tuple[ReportSpec, ...] = (
     # ── Day 10 ────────────────────────────────────────────────────────────────
     _ns("Fortegra AC", "FortegraAccountCurrentSTMSampleResults", ("day10",), 6282),
     _ns("HDI Canada AC", "HDICanadaResults", ("day10",), 7943),
+    _ns("HDI AUS AC", "HDIAUSAccountCurrentResults", ("day10",), 10442),
     _ns("Aspen AC", "AspenAccountCurrentResults", ("day10",), 8421),
     _ns("Chaucer AC", "ChaucerAccountCurrentSMResults", ("day10",), 6170),
     _ns("Hartford UK AC", "HartfordUKAccountCurrentResults", ("day10",), 9108),
