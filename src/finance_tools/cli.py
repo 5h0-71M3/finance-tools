@@ -60,6 +60,8 @@ def pipeui_register_bdx(
                      "day15, lloyds-er, sre-ytd. Default: all.",
             )
         ] = None,
+        name: Annotated[list[str], typer.Option(
+            "--name", "-n", help="only these reports, by manifest name (repeatable)")] = None,
         folder: Annotated[str, typer.Option(help="where the exports are downloaded")] = "~/Downloads",
         max_age_days: Annotated[int, typer.Option(help="ignore exports saved longer ago than this (0 = any age)")] = 30,
         url: Annotated[str, typer.Option(help="running pipeui; default reads host/port from pipeui.config.json")] = None,
@@ -84,6 +86,8 @@ def pipeui_register_bdx(
     from finance_tools.bdx_reports.register import REGISTER, PipeuiClient, plan_registrations
 
     specs = reports_for(route)
+    if name:
+        specs = tuple(s for s in specs if s.name in name)
     if not specs:
         console.print(f"[red]No BDX reports for route {route!r}.[/red]")
         raise typer.Exit(1)
@@ -139,6 +143,44 @@ def _pipeui_url(url: str | None) -> str:
     project_dir = _find_pipeui_project_dir()
     config = json.loads((project_dir / "pipeui.config.json").read_text()) if project_dir else {}
     return f"http://{config.get('host', '127.0.0.1')}:{config.get('port', 8000)}"
+
+
+@app.command()
+def pipeui_release(
+        pipeui_dir: Annotated[str, typer.Option(help="the pipeui checkout to vendor (its current branch)")]
+        = "~/Developer/pipeui",
+        out_dir: Annotated[str, typer.Option(help="where the zip is written")] = "dist",
+        url: Annotated[str, typer.Option(help="running pipeui to export the setup from; default reads "
+                                              "pipeui.config.json, falling back to pipeui.db")] = None,
+        allow_dirty: Annotated[bool, typer.Option(
+            "--allow-dirty", help="ship uncommitted changes in finance-tools / pipeui")] = False,
+):
+    """Build the analyst zip of PipeUI: pipeui + dirlin vendored as wheels, plus your setup.
+
+    Analysts unzip it and double-click PipeUI.command. No git, no sibling pipeui repo, no Python
+    needed; the launcher installs uv + Python and imports the bundled setup on first run.
+    See PIPEUI.md → "Sharing PipeUI with analysts".
+    """
+    import json
+    from pathlib import Path
+
+    from finance_tools.release import ReleaseError, build_release
+
+    repo = Path(__file__).resolve().parents[2]
+    config_path = repo / "pipeui.config.json"
+    config = json.loads(config_path.read_text()) if config_path.is_file() else {}
+    db_path = Path(config.get("db_path", "pipeui.db")).expanduser()
+    try:
+        zip_path = build_release(
+            repo=repo, pipeui_dir=Path(pipeui_dir), out_dir=repo / out_dir, url=_pipeui_url(url),
+            db_path=db_path if db_path.is_absolute() else repo / db_path, allow_dirty=allow_dirty,
+            log=console.print,
+        )
+    except ReleaseError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1)
+    console.print(f"[green]Built {zip_path}[/green] ({zip_path.stat().st_size / 1e6:.1f} MB). "
+                  f"Put it in the Finance shared drive for analysts.")
 
 
 @app.command()
@@ -252,7 +294,7 @@ def msig_aus_bdx(
         month: Annotated[str, typer.Option(help="check: AC month, YYYY-MM. Default: the month 15 days ago")] = None,
         url: Annotated[str, typer.Option(help="running pipeui; default reads host/port from pipeui.config.json")] = None,
 ):
-    """MSIG Australia Day 10 account current in PipeUI, in MSIG's new written format. The monthly
+    """MSIG Australia Day 10 account current in PipeUI, in the layout MSIG agreed on. The monthly
     run is in the PipeUI page itself: Data → MSIG AUS AC → Outputs → Build output files.
 
     \b
@@ -260,7 +302,7 @@ def msig_aus_bdx(
            STM Transaction Report, Endorsement Query, MSIG Australia Risk BDX, Master), the
            "MSIG AUS BDX" set, select_columns, its output file and control file
     check  build a month's file through PipeUI and diff it against the file sent
-           (Account Current/<month>/Day 10), on the columns that file has
+           (Account Current/<month>/Day 10, the "(Updated)" one if there is one), on its columns
     """
     from datetime import timedelta
     from pathlib import Path
@@ -294,6 +336,87 @@ def msig_aus_bdx(
         raise typer.Exit(1)
 
 
+@app.command()
+def allianz_intl_bdx(
+        step: Annotated[str, typer.Argument(help="setup | check | transactions")],
+        country: Annotated[list[str], typer.Option(
+            help="aus, aus-uk, deu, dnk, fra, swe, ukbranch, hdi-aus, hdi-aus-can (repeatable). Default: all")] = None,
+        month: Annotated[str, typer.Option(help="check / transactions: AC month, YYYY-MM. Default: the month 15 days ago")] = None,
+        master: Annotated[str, typer.Option(
+            help="transactions: that month's Cyber Masterfile. Default: the one in Account Current/<month>")] = None,
+        policylist: Annotated[str, typer.Option(
+            help="transactions: a PolicyList export for Arch Segment, until the Master has it")] = None,
+        url: Annotated[str, typer.Option(help="running pipeui; default reads host/port from pipeui.config.json")] = None,
+):
+    """Allianz international account current files in PipeUI (Day 5: Australia in AUS and UK
+    format, Germany, Denmark; Day 10: France, Sweden, UK Branch of GmbH), split New Allianz style
+    into Runoff (effective before 9/1/2026) / Sub1bn / 1bn+ (Arch Segment = Large Market); and HDI
+    Australia (Day 10, AUS format and Canada format), one file each, not split. The monthly run is
+    in the PipeUI page itself: Data → the country's AC report → Outputs → Build output files.
+
+    \b
+    setup         one-time (re-runnable) wiring of every country's report: Master / PolicyList /
+                  Germany-report joins, its "Allianz <country> BDX" set, columns, outputs and control file
+    check         build the month through PipeUI and diff each file against what was sent
+                  (the New Allianz split files, or the single file sent before the split)
+    transactions  without PipeUI: gate the newest export with a month's Master and compare the
+                  Internal IDs (per Book for a split month) with what was sent
+    """
+    from datetime import timedelta
+    from pathlib import Path
+
+    import requests
+
+    from finance_tools.bdx_reports import allianz_intl as I
+    from finance_tools.bdx_reports.register import PipeuiClient
+    from finance_tools.io._config import directory_config
+
+    keys = tuple(country or I.COUNTRIES)
+    unknown = [k for k in keys if k not in I.COUNTRIES]
+    if unknown:
+        console.print(f"[red]Unknown country {unknown}.[/red] Use {', '.join(I.COUNTRIES)}.")
+        raise typer.Exit(1)
+    month = month or (date.today() - timedelta(days=15)).strftime("%Y-%m")
+    account_current = Path(directory_config["account_current"]).expanduser()
+
+    if step == "transactions":
+        master_path = Path(master).expanduser() if master else I.master_for(account_current, month)
+        downloads = Path(directory_config["downloads"]).expanduser()
+        pl = Path(policylist).expanduser() if policylist else None
+        for key in keys:
+            try:
+                result = I.check_transactions(I.COUNTRIES[key], month, master_path, account_current, downloads, pl)
+            except FileNotFoundError as exc:
+                console.print(f"{I.COUNTRIES[key].label} {month}: {exc}", markup=False)
+                continue
+            console.print(result.report(), markup=False, highlight=False)
+        return
+
+    client = PipeuiClient(_pipeui_url(url))
+    try:
+        client.sources()
+    except requests.RequestException:
+        console.print(f"[red]PipeUI isn't reachable at {client.base_url}.[/red] Start it with `finance-tools pipeui` first.")
+        raise typer.Exit(1)
+
+    if step == "setup":
+        for line in I.setup_pipeline(client, keys) or ["already set up — nothing to change"]:
+            console.print(f"  {line}", markup=False)
+    elif step == "check":
+        for key in keys:
+            try:
+                built, lines = I.check_build(client, I.COUNTRIES[key], month, account_current)
+            except (LookupError, RuntimeError) as exc:
+                console.print(f"{I.COUNTRIES[key].report}: {exc}", markup=False)
+                continue
+            for f in built["files"]:
+                console.print(f"[green]Wrote[/green] {f['path']} ({f['rows']:,} rows)")
+            console.print("\n".join(lines), markup=False, highlight=False)
+    else:
+        console.print(f"[red]Unknown step {step!r}.[/red] Use setup, check or transactions.")
+        raise typer.Exit(1)
+
+
 ############################
 # BDX SUPPORT
 ############################
@@ -313,7 +436,7 @@ def lloyds_risk_bdx(
                 help="month being reported, like `2026.09`. Defaults to last month; reads the month before it.",
             )
         ] = None,
-        old_dir: Annotated[str, typer.Option(help="override the folder holding last month's sent files")] = None,
+        old_dir: Annotated[str, typer.Option(help="override the folder searched (with subfolders) for last month's sent files")] = None,
         out_dir: Annotated[str, typer.Option(help="override the folder the deliverables are written to")] = None,
         port: int = 8765,
 ):
@@ -337,7 +460,9 @@ def lloyds_risk_bdx(
         current = f.ACCOUNT_CURRENT / f"{_year:04d}-{_month:02d}"
         previous = f.ACCOUNT_CURRENT / _previous.strftime("%Y-%m")
 
-    old_path = Path(old_dir).expanduser() if old_dir else Path(previous) / "Day 5" / "Risk"
+    # the sent files' subfolder is named differently each month (Supplemental / Risk / Lloyds Risk BDX - …),
+    # so search all of last month's Day 5
+    old_path = Path(old_dir).expanduser() if old_dir else Path(previous) / "Day 5"
     out_path = Path(out_dir).expanduser() if out_dir else Path(current) / "Day 5" / "Risk"
     url = f"http://127.0.0.1:{port}"
     console.print(f"[green]Last month's files:[/green] {old_path}")

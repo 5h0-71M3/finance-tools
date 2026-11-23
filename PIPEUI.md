@@ -6,6 +6,42 @@ from `src/finance_tools/pipeui_functions/`.
 
 Everything runs on your own machine. Nothing is uploaded anywhere.
 
+## Quick start for analysts (the PipeUI zip)
+You don't need to install anything first: no Python, no uv, no git, no admin rights.
+
+1. Get the latest **`PipeUI-<date>.zip`** from the Finance shared drive. You can copy it in
+   Finder through Google Drive for Desktop, or download it.
+2. Double-click the zip to unzip it, and move the **`PipeUI`** folder wherever you like (for example
+   your home folder).
+3. Double-click **`PipeUI.command`** in that folder. The first run installs uv and Python
+   into your user folder, installs the dependencies (2–5 minutes), sets up every carrier's sources and
+   reports, and opens PipeUI in your browser. Later runs take a few seconds.
+4. Keep the Terminal window open while you use PipeUI. To stop it, close the window and click
+   **Terminate**.
+
+**If macOS blocks it** ("Apple could not verify 'PipeUI.command' is free of malware…"), click
+**Done**. Then open **System Settings → Privacy & Security**, scroll down to *"PipeUI.command" was
+blocked*, click **Open Anyway** and confirm. You only do this once. Or skip that step entirely:
+open Terminal, type `zsh ` (with a space), drag `PipeUI.command` into the window and press Return.
+
+**Your data** (the database, the setup-import record and `launch.log`) lives in **`~/PipeUI`**,
+not in the app folder. **To update**, unzip the newer release and replace the old `PipeUI` folder.
+Your loaded data stays. New carriers from the release are added. Reports you already have are
+left as they are, so your own edits are never overwritten.
+
+**If it fails**, the Terminal window stays open with the error. Send Sho the error, or the file
+`~/PipeUI/launch.log`. You'll need Google Drive for Desktop (Operations Share) for the
+Masterfile, and a network connection on the first run.
+
+> **For IT / InfoSec.** PipeUI is a local web app bound to `127.0.0.1`; no data leaves the Mac.
+> It runs from the user's own folders without admin rights. uv (Astral, the company's
+> recommended Python tool) installs to `~/.local/bin`, and Python plus packages go into uv's cache.
+> Package versions and hashes are pinned in `uv.lock` and installed with `--frozen`. Your
+> `/etc/uv/uv.toml` policy applies (the launcher requires uv ≥ 0.9.17, which can read it).
+
+The rest of this guide is the **developer setup** (two git repos side by side). It is also the
+reference for the monthly run, the setup commands and troubleshooting.
+
 ## 1. Before you start
 You need:
 - a Mac with [`uv`](https://docs.astral.sh/uv/) installed (`brew install uv`). uv installs
@@ -61,7 +97,8 @@ it up like this, using your own username in the paths:
     "/Users/<you>/Developer/finance-tools/src/finance_tools/pipeui_functions/vantage",
     "/Users/<you>/Developer/finance-tools/src/finance_tools/pipeui_functions/allianz_us",
     "/Users/<you>/Developer/finance-tools/src/finance_tools/pipeui_functions/allianz_aus",
-    "/Users/<you>/Developer/finance-tools/src/finance_tools/pipeui_functions/msig_aus"
+    "/Users/<you>/Developer/finance-tools/src/finance_tools/pipeui_functions/msig_aus",
+    "/Users/<you>/Developer/finance-tools/src/finance_tools/pipeui_functions/allianz_intl"
   ],
   "watch_paths": ["/Users/<you>/Downloads"],
   "watch_interval_s": 300,
@@ -103,9 +140,10 @@ you use the app. To stop the server, close the window and click **Terminate** wh
 whether to terminate running processes (Cancel leaves PipeUI running). Drag the file to your Dock (right side, next
 to Downloads) to start PipeUI with one click.
 
-> The first time, macOS may say the file "can't be opened because it is from an unidentified
-> developer". This happens if you downloaded the repo as a zip. Right-click the file, choose
-> **Open**, then click **Open** again. After that, double-clicking works.
+> The first time, macOS may block the file ("Apple could not verify…"). This happens when the
+> folder came from a download. Open **System Settings → Privacy & Security** and click
+> **Open Anyway** (see the [quick start](#quick-start-for-analysts-the-pipeui-zip)). After that,
+> double-clicking works.
 
 Or from a terminal:
 ```text
@@ -139,7 +177,16 @@ Each command can safely be run again: anything that's already set up is skipped.
    uv run finance-tools allianz-us-bdx setup
    uv run finance-tools vantage-bdx setup
    uv run finance-tools msig-aus-bdx setup
+   uv run finance-tools allianz-intl-bdx setup
    ```
+   `allianz-intl-bdx` needs its inputs registered first. To register just those:
+   ```text
+   uv run finance-tools pipeui-register-bdx -n "Allianz AUS AC" -n "Allianz Germany AC" \
+     -n "Allianz Denmark AC" -n "Allianz France AC" -n "Allianz Sweden AC" \
+     -n "Allianz UK Branch of GmbH AC" -n "Germany report for Allianz" -n "HDI AUS AC"
+   ```
+   The split also reads `Arch Segment` from the Masterfile. Until the Masterfile has that column,
+   it comes from the PolicyList, so load a PolicyList export that has it.
 
 From then on, the watch folder loads new exports into PipeUI on its own. You don't need to
 click Ingest.
@@ -152,14 +199,44 @@ In the browser, go to **Data → (report) → Outputs → Build output files**:
 | Vantage             | Day 3  | `STMVantageAccountCurrentResults256` |
 | Allianz US          | Day 5  | `Allianz US AC`                      |
 | MSIG Australia      | Day 10 | `MSIG AUS AC`                        |
+| Allianz Australia (AUS format) | Day 5 | `Allianz AUS AC`             |
+| Allianz Australia (UK format)  | Day 5 | `Allianz AUS AC (UK format)` |
+| Allianz Germany     | Day 5  | `Allianz Germany AC`                 |
+| Allianz Denmark     | Day 5  | `Allianz Denmark AC`                 |
+| Allianz France      | Day 10 | `Allianz France AC`                  |
+| Allianz Sweden      | Day 10 | `Allianz Sweden AC`                  |
+| Allianz UK Branch of GmbH | Day 10 | `Allianz UK Branch of GmbH AC` |
+| HDI Australia (AUS format) | Day 10 | `HDI AUS AC`                |
+| HDI Australia (Canada format) | Day 10 | `HDI AUS AC (Canada format)` (once its NetSuite search exists) |
 
-The files are written to `output_dir` (`~/Downloads` by default).
+Each Allianz international report writes the "New Allianz" split, one file per book:
+- **Runoff:** policies effective before 9/1/2026.
+- **Sub1bn:** later policies whose Arch Segment isn't Large Market. Australia names this file **Non-LM**.
+- **1bn+:** later Large Market policies. Australia names this file **LM**.
+
+Each report also writes an `Allianz <country> Control - <YYYY-MM>.csv` control file. Download
+these exports before building:
+- the country's NetSuite Account Current;
+- for Germany, Denmark, France, Sweden and the UK Branch, the Looker `Germany report for Allianz (incl. Premium)`.
+
+HDI Australia isn't split. Each format writes one CSV, `Coalition - HDI Australia - <Month> <YYYY> BDX Report.csv`
+(and `... (Canada Format) ...`), plus an `HDI <format> Control - <YYYY-MM>.csv`. The AUS-format build
+stops if NetSuite search 10442 exports a non-numeric `Stamp Duty Total` (e.g. `ERROR: Invalid
+Expression`). Fix the search and re-export; the new export loads on its own.
+
+The files are written to `output_dir` (`~/Downloads` by default). File names can use `{Month}`
+(`September`) alongside `{M}`, `{MM}`, `{YYYY}`, `{YY}` and `{YYYY-MM}`.
 
 Optional: to compare a build against the files that were actually sent (Account Current/<month>/Day N):
 ```text
 uv run finance-tools allianz-us-bdx check --month 2026-09
 ```
-The same works with `vantage-bdx` and `msig-aus-bdx`.
+The same works with `vantage-bdx` and `msig-aus-bdx`. For the Allianz international files:
+```text
+uv run finance-tools allianz-intl-bdx check --month 2026-10 --country deu
+uv run finance-tools allianz-intl-bdx transactions --month 2026-08   # Internal IDs only, with that month's Masterfile
+```
+`transactions` checks a past month without changing the Master loaded in PipeUI.
 
 ### If a build feels slow
 After **Run** or **Build file** in the Report Builder, open **Took …s** under the buttons. It lists
@@ -211,6 +288,34 @@ are included automatically. The file is saved to your downloads as `pipeui-setup
 
 Importing the same file twice changes nothing. Back up `pipeui.db` first (step 8) if you're
 going to replace anything.
+
+## 11. Sharing PipeUI with analysts (building the zip)
+Analysts don't clone anything. They get one zip that runs on its own (see the
+[quick start](#quick-start-for-analysts-the-pipeui-zip)). To build it from your machine:
+
+```text
+uv run finance-tools pipeui-release
+```
+
+It writes `dist/PipeUI-<date>.zip` with:
+- **finance-tools** as it stands, minus tests, the wiki, your configs, `pipeui.db` and backups.
+- **pipeui and dirlin as wheels** in `vendor/`, built from your `~/Developer/pipeui` checkout
+  (whatever branch is checked out) and from the dirlin commit pinned in `uv.lock`.
+  `pyproject.toml` and `uv.lock` in the zip point at those wheels, so analysts need neither the
+  pipeui repo nor git.
+- **Your whole setup** (every source, join and report; no data) as `setup/pipeui-setup.json`.
+  It comes from the running PipeUI if there is one, otherwise from `pipeui.db` read-only. The
+  launcher imports it on the analyst's first run, and again once per new release (new items are
+  created, existing ones kept).
+- `VERSION.txt`, naming the finance-tools and pipeui commits it was built from.
+
+It refuses to build while finance-tools or pipeui has uncommitted changes. Commit first, or
+pass `--allow-dirty` to ship the working tree. Then put the zip in the Finance shared drive.
+
+Every function a report uses must live in `src/finance_tools/pipeui_functions/`, because that's
+all the zip contains. Functions scanned from other repos (`~/Developer/otc-dq`,
+`~/Developer/bdx`) aren't shipped. That's why the otc-dq cleaners the Vantage sources use are
+copied into `pipeui_functions/shared/transforms.py`.
 
 ## Troubleshooting
 | Problem                                           | Fix                                                                                 |
