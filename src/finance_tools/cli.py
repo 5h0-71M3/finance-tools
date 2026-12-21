@@ -185,10 +185,11 @@ def pipeui_release(
 
 @app.command()
 def allianz_us_bdx(
-        step: Annotated[str, typer.Argument(help="setup | check")],
+        step: Annotated[str, typer.Argument(help="setup | check | expo-bookroll")],
         month: Annotated[str, typer.Option(help="check: AC month, YYYY-MM. Default: the month 15 days ago")] = None,
-        folder: Annotated[str, typer.Option(help="setup: where the exports are downloaded (pipeui's watch folder)")] = "~/Downloads",
+        folder: Annotated[str, typer.Option(help="setup / expo-bookroll: where the exports are downloaded (pipeui's watch folder)")] = "~/Downloads",
         url: Annotated[str, typer.Option(help="running pipeui; default reads host/port from pipeui.config.json")] = None,
+        file: Annotated[str, typer.Option(help="expo-bookroll: the Expo Renewal Book Analysis workbook (.xlsx) or All Accounts CSV. Default: the newest in --folder")] = None,
 ):
     """Allianz US Day 5 BDX in PipeUI. The monthly run is in the PipeUI page itself:
     Data → Allianz US AC → Outputs → Build output files.
@@ -199,6 +200,10 @@ def allianz_us_bdx(
            its outputs (Runoff / Admitted / Non-Admitted / Multi-National + Day 5 control file)
     check  build a month's files through PipeUI and diff them against the files sent
            (Account Current/<month>/Day 5)
+    expo-bookroll
+           turn the Expo Renewal Book Analysis sheet into "Allianz Expo Bookroll <date>.csv" in
+           --folder (pipeui loads it; Allianz Bookroll = Yes for its matched Expo renewals). Run it
+           whenever the sheet is updated, before building the month.
     """
     from datetime import timedelta
     from pathlib import Path
@@ -210,6 +215,25 @@ def allianz_us_bdx(
     from finance_tools.bdx_reports.register import PipeuiClient, newest_matching_file
     from finance_tools.io._config import directory_config
 
+    if step == "expo-bookroll":  # a file conversion: doesn't need PipeUI running
+        source_folder = Path(folder).expanduser()
+        newest = lambda pattern: max(source_folder.glob(pattern), key=lambda p: p.stat().st_mtime, default=None)
+        workbook = Path(file).expanduser() if file else newest("Expo Renewal Book Analysis*.[xc][ls][sv]*")
+        if workbook is None or not workbook.exists() or workbook.suffix.lower() not in (".xlsx", ".csv"):
+            console.print(f"[red]No Expo Renewal Book Analysis workbook / CSV found ({file or source_folder}).[/red]")
+            raise typer.Exit(1)
+        outside = None
+        if workbook.suffix.lower() == ".csv":  # a CSV is the All Accounts tab only: Outside Window from the workbook
+            outside = newest("Expo Renewal Book Analysis*.xlsx")
+            console.print(f"Outside Window tab from {outside.name}" if outside else
+                          "[yellow]No Expo workbook for the Outside Window tab: All Accounts only.[/yellow]")
+        policies = A.expo_bookroll_policies(workbook, outside)
+        target = source_folder / A.EXPO_FILE.format(date=date.today().isoformat())
+        policies.to_csv(target, index=False)
+        counts = policies["Match Confidence"].fillna("(blank)").value_counts().to_dict()
+        console.print(f"[green]Wrote[/green] {target} — {len(policies)} Expo renewal policies from {workbook.name} {counts}")
+        return
+
     client = PipeuiClient(_pipeui_url(url))
     try:
         client.sources()
@@ -220,7 +244,7 @@ def allianz_us_bdx(
     if step == "setup":
         source_folder = Path(folder).expanduser()
         specs = {s.name: s for s in reports_for("day5")}
-        inputs = ("Endorsements", "STM Limits Report", "MPL - Premium Breakdown")
+        inputs = ("Endorsements", "STM Limits Report", "MPL - Premium Breakdown", "Kentucky Taxes", "Allianz Expo Bookroll")
         newest = {name: newest_matching_file(source_folder, specs[name].pattern) for name in inputs}
         missing = [name for name, file in newest.items() if file is None]
         if missing:
@@ -237,7 +261,7 @@ def allianz_us_bdx(
             console.print(f"[green]Wrote[/green] {f['path']} ({f['rows']:,} rows)")
         console.print(A.parity_report(results) or f"No sent files to compare in {sent_dir}.", markup=False, highlight=False)
     else:
-        console.print(f"[red]Unknown step {step!r}.[/red] Use setup or check.")
+        console.print(f"[red]Unknown step {step!r}.[/red] Use setup, check or expo-bookroll.")
         raise typer.Exit(1)
 
 
@@ -338,19 +362,22 @@ def msig_aus_bdx(
 
 @app.command()
 def allianz_intl_bdx(
-        step: Annotated[str, typer.Argument(help="setup | check | transactions")],
+        step: Annotated[str, typer.Argument(help="setup | check | transactions | customer-type | zurich-crime")],
         country: Annotated[list[str], typer.Option(
-            help="aus, aus-uk, deu, dnk, fra, swe, ukbranch, hdi-aus, hdi-aus-can (repeatable). Default: all")] = None,
+            help="aus, aus-uk, deu, dnk, fra, swe, ukbranch, uk, hdi-aus, hdi-aus-can, hartford, hdi-can, chaucer, "
+                 "msig-us, fortegra, zurich, zurich-premium, zurich-crime (repeatable). Default: all")] = None,
         month: Annotated[str, typer.Option(help="check / transactions: AC month, YYYY-MM. Default: the month 15 days ago")] = None,
         master: Annotated[str, typer.Option(
             help="transactions: that month's Cyber Masterfile. Default: the one in Account Current/<month>")] = None,
         policylist: Annotated[str, typer.Option(
-            help="transactions: a PolicyList export for Arch Segment, until the Master has it")] = None,
+            help="transactions: a PolicyList export for Insurance Program / Multi-National Policy, "
+                 "where the Master and the export don't have them")] = None,
         url: Annotated[str, typer.Option(help="running pipeui; default reads host/port from pipeui.config.json")] = None,
 ):
     """Allianz international account current files in PipeUI (Day 5: Australia in AUS and UK
-    format, Germany, Denmark; Day 10: France, Sweden, UK Branch of GmbH), split New Allianz style
-    into Runoff (effective before 9/1/2026) / Sub1bn / 1bn+ (Arch Segment = Large Market); and HDI
+    format, Germany, Denmark, Allianz UK; Day 10: France, Sweden, UK Branch of GmbH), split New Allianz style
+    into IIP1bn+ (Multi-National Policy), else Runoff (effective before 9/1/2026), else 1bn+
+    (Insurance Program = Large Market) / Sub1bn (Allianz UK: each of those for Primary and Excess); and HDI
     Australia (Day 10, AUS format and Canada format), one file each, not split. The monthly run is
     in the PipeUI page itself: Data → the country's AC report → Outputs → Build output files.
 
@@ -361,6 +388,15 @@ def allianz_intl_bdx(
                   (the New Allianz split files, or the single file sent before the split)
     transactions  without PipeUI: gate the newest export with a month's Master and compare the
                   Internal IDs (per Book for a split month) with what was sent
+    customer-type without PipeUI: turn the newest Looker "Allianz UK - Customer Type" export in
+                  Downloads into "Allianz UK Customer Type <date>.csv" there (the classified
+                  transactions; PipeUI loads it for Allianz UK). Run it before each Allianz UK build.
+    zurich-crime  without PipeUI: turn the newest Looker "Exec Risks Zurich Crime Premium Report"
+                  in Downloads into "Zurich Crime Premium <date>.csv" there (keyed on Looker's row
+                  number; PipeUI loads it for the Zurich Crime file). Run it before each Zurich build.
+
+    Also the Day 10 carriers ported from otc: Hartford UK, HDI Canada, Chaucer, MSIG US, Fortegra, and
+    Zurich (AC, Premium, Crime; each an internal and a carrier copy).
     """
     from datetime import timedelta
     from pathlib import Path
@@ -378,6 +414,31 @@ def allianz_intl_bdx(
         raise typer.Exit(1)
     month = month or (date.today() - timedelta(days=15)).strftime("%Y-%m")
     account_current = Path(directory_config["account_current"]).expanduser()
+
+    if step == "customer-type":
+        downloads = Path(directory_config["downloads"]).expanduser()
+        looker = max(downloads.glob(I.CUSTOMER_TYPE_LOOKER), key=lambda p: p.stat().st_mtime, default=None)
+        if looker is None:
+            console.print(f"[red]No Looker '{I.CUSTOMER_TYPE_LOOKER}' export in {downloads}.[/red]")
+            raise typer.Exit(1)
+        classified = I.customer_type_list(looker)
+        target = downloads / I.CUSTOMER_TYPE_FILE.format(date=date.today().isoformat())
+        classified.to_csv(target, index=False)
+        counts = classified.iloc[:, 1].value_counts().to_dict()
+        console.print(f"[green]Wrote[/green] {target} — {len(classified):,} classified transactions from {looker.name} {counts}")
+        return
+
+    if step == "zurich-crime":
+        downloads = Path(directory_config["downloads"]).expanduser()
+        looker = max(downloads.glob(I.ZURICH_CRIME_LOOKER), key=lambda p: p.stat().st_mtime, default=None)
+        if looker is None:
+            console.print(f"[red]No Looker '{I.ZURICH_CRIME_LOOKER}' export in {downloads}.[/red]")
+            raise typer.Exit(1)
+        crime = I.zurich_crime_list(looker)
+        target = downloads / I.ZURICH_CRIME_FILE.format(date=date.today().isoformat())
+        crime.to_csv(target, index=False)
+        console.print(f"[green]Wrote[/green] {target} — {len(crime):,} crime lines from {looker.name}")
+        return
 
     if step == "transactions":
         master_path = Path(master).expanduser() if master else I.master_for(account_current, month)
@@ -413,13 +474,116 @@ def allianz_intl_bdx(
                 console.print(f"[green]Wrote[/green] {f['path']} ({f['rows']:,} rows)")
             console.print("\n".join(lines), markup=False, highlight=False)
     else:
-        console.print(f"[red]Unknown step {step!r}.[/red] Use setup, check or transactions.")
+        console.print(f"[red]Unknown step {step!r}.[/red] Use setup, check, transactions, customer-type or zurich-crime.")
         raise typer.Exit(1)
 
 
 ############################
 # BDX SUPPORT
 ############################
+@app.command()
+def bdx_checks(
+        month: Annotated[str, typer.Option(help="AC month, YYYY-MM. Default: the month 15 days ago (the last one sent)")] = None,
+        day: Annotated[int, typer.Option(help="the Day folder: 1, 3, 5, 10 or 15")] = 5,
+        folder: Annotated[str, typer.Option(help="the Account Current folder. Default: directory_config")] = None,
+        tolerance: Annotated[float, typer.Option(help="how far a total may be from its parts")] = 0.03,
+        out: Annotated[str, typer.Option(help="where to write the HTML. Default: ~/Downloads/BDX Checks - <month> - Day <N>.html")] = None,
+        master: Annotated[str, typer.Option(help="the Cyber Masterfile to tie to. Default: the newest in Account Current/<month>")] = None,
+        open_report: Annotated[bool, typer.Option("--open/--no-open", help="open the report in the browser")] = True,
+        serve: Annotated[bool, typer.Option("--serve", help="serve the page locally and recheck it whenever a file "
+                                                           "of the Day is saved (Ctrl-C to stop)")] = False,
+        port: Annotated[int, typer.Option(help="--serve: the local port (0 = any free one)")] = 0,
+):
+    """Checks the files in Account Current/<month>/Day N and writes an HTML report: an overview (what
+    to fix, fill in by hand or move to NA/; one card per report) with the drill-down in each card:
+    1. Deliverables: each split of the Day, with its file and Master lines; splits with no
+       transactions (move the file to NA/, log N/A) come first, then missing files.
+    2. Tie-out: one row per Tie-Out tab row, AC (the files) against the Master side computed from
+       the Masterfile's Master sheet, ready to type into the Tie-Out tab.
+    3. File checks: the tax fields tie to the file's total-tax column; international Allianz files'
+       taxes tie, row by row, to the Master; lines filled by hand (package keys, NYFTZ, State Fee).
+    With --serve the page rechecks itself when a file is saved. More checks go in
+    finance_tools/bdx_checks/checks.py."""
+    import webbrowser
+    from datetime import timedelta
+    from pathlib import Path
+
+    from finance_tools.bdx_checks import report as R
+    from finance_tools.io._config import directory_config
+
+    month = month or (date.today() - timedelta(days=15)).strftime("%Y-%m")
+    root = Path(folder).expanduser() if folder else Path(directory_config["account_current"])
+    target = Path(out).expanduser() if out else Path.home() / "Downloads" / f"BDX Checks - {month} - Day {day}.html"
+    master_path = Path(master).expanduser() if master else None
+    live = None
+    try:
+        if serve:
+            from finance_tools.bdx_checks.serve import LiveReport
+
+            live = LiveReport(root, month, day, tolerance, master_path, target)
+            report = live.report
+        else:
+            report = R.run(root, month, day, tolerance, master_path)
+    except FileNotFoundError as error:
+        console.print(f"[red]{error}[/red]")
+        raise typer.Exit(1)
+    from finance_tools.bdx_checks import master as M
+
+    tie = report.master
+    console.print(f"Masterfile: {tie.path.name if tie.path else '—'}" + (f"  [red]{tie.note}[/red]" if tie.note else ""))
+    console.print("\n[bold]Reports[/bold]")
+    colours = {R.FIX: "red", R.FILL: "yellow", R.MOVE: "yellow", R.READY: "green", R.NOT_APPLICABLE: "dim"}
+    for card in R.build_cards(report):
+        counts = ", ".join(f"{n} {R.CARD_STATUS_TEXT[level].lower()}" for level, n in card.counts.items() if n)
+        colour = colours[card.status]
+        console.print(f"  [{colour}]{R.CARD_STATUS_TEXT[card.status]:16}[/{colour}] {card.name:32} {counts}")
+    console.print("\n[bold]1. Deliverables[/bold]")
+    for d in tie.deliverables:
+        colour = "yellow" if d.status in M.NEEDS_MOVE else "red" if d.status in M.PROBLEMS else \
+            "dim" if d.status.startswith("N/A") or d.status == M.IN_UNSPLIT else "green"
+        master_lines = "—" if d.master_count is None else f"{d.master_count:,}"
+        console.print(f"  [{colour}]{d.status:54}[/{colour}] {d.split.key:42} file {d.file_count:>6,} / Master {master_lines:>6}")
+    for f in tie.other_files:
+        console.print(f"  [dim]{'not computed from the Master':54}[/dim] {f.name} ({f.count:,} line{'' if f.count == 1 else 's'})")
+    console.print("\n[bold]2. Tie-out (AC vs Master)[/bold]")
+    for row in tie.tie_rows:
+        colour = "green" if row.status == M.TIES else "red"
+        master_text = "—" if row.master_count is None else f"{row.master_count:,} / {row.master_premium:,.2f}"
+        console.print(f"  [{colour}]{row.status:8}[/{colour}] {row.label:42} AC {row.ac_count:>6,} / {row.ac_premium:>15,.2f}"
+                      f"   Master {master_text}")
+    console.print("\n[bold]3. File checks[/bold]")
+    for entry in report.files:
+        if entry.error:
+            console.print(f"  [red]error[/red]  {entry.name}: {entry.error}")
+        for result in entry.results:
+            if result.summary == "no tax fields":
+                continue
+            colour = {"pass": "green", "fail": "red", "review": "yellow"}.get(result.status, "dim")
+            console.print(f"  [{colour}]{result.status:6}[/{colour}] {entry.name}: {result.summary}")
+    target.write_text(R.render_html(report), encoding="utf-8")
+    failed = sum(f.failed for f in report.files)
+    console.print(f"\n{len(report.files)} files · {len(tie.to_move)} N/A to move · {len(tie.problems)} deliverables to look at · "
+                  f"{tie.off} tie-outs off · {failed} files with check rows off · "
+                  f"{sum(any(r.status == 'review' for r in f.results) for f in report.files)} files with lines to fill / review → {target}")
+    if live is not None:
+        from finance_tools.bdx_checks.serve import serve as start
+
+        server = start(live, port)
+        url = f"http://127.0.0.1:{server.server_address[1]}/"
+        console.print(f"\n[bold]Live:[/bold] {url} rechecks when a file of Day {day} is saved. Ctrl-C to stop.")
+        if open_report:
+            webbrowser.open(url)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            console.print("Stopped.")
+        finally:
+            server.server_close()
+        return
+    if open_report:
+        webbrowser.open(target.as_uri())
+
+
 @app.command()
 def validate_bdx():
     """Function for running the validations log for available BDX reports"""

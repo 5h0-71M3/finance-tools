@@ -231,3 +231,26 @@ Downloads. Its `HDI - CAN` column holds the sum of `HDI Bound Premium` (first ro
 - **Industry / employee / package-key columns.** The HDI Canada file doesn't carry
   `Employee Count`, `Attachment Point` or `Package Keys`, and the script doesn't look them up. If
   HDI ever asks for them, that's new work, not a missed step.
+
+
+# Running it in pipeui
+
+Report in pipeui: **`HDI Canada AC`** (Day 10), built from otc's `HDICanadaBDX` on 2026-12-09.
+Set it up once with `uv run finance-tools allianz-intl-bdx setup --country hdi-can` (re-runnable; it
+only changes what's missing). Each month: download the exports into Downloads (pipeui's watch folder
+loads them), load the month's Cyber Masterfile (the `Master` report), then **Data → HDI Canada AC → Outputs → Build output files**.
+`uv run finance-tools allianz-intl-bdx check --month <YYYY-MM> --country hdi-can` builds the same files
+and diffs them with what was sent.
+
+**Inputs:** the NetSuite export `HDICanadaResults` and the Master, joined raw on `Internal ID`.
+
+**Steps** (function set `HDI Canada BDX`): `hdi_can_master_gate` (drops `Market` = AUSTRALIA; HDI Quota
+Share > 0 and the Canada subsidiary) → `allianz_intl_relabel` → `hdi_can_fill_limits` (otc's list; the
+search already applies the quota share) → `hdi_can_global_se_book` (`HDI Global SE` = Yes → Global SE,
+else HDI) → `carrier_ac_formats`.
+
+**Outputs:** `HDICanadaAccountCurrent (HDI) - <YYYY>.<MM>.xlsx`, `HDICanadaAccountCurrent (Global SE) -
+<YYYY>.<MM>.xlsx` (92 columns each) and `HDI Canada Control - <YYYY-MM>.csv`.
+
+> **Parity.** October 2026: every cell matches otc and the two sent files. November 2026: both files
+> match every cell of the send (which used `HDICanadaAccountCurrent_HDI - …` names).

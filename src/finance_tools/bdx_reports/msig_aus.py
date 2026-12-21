@@ -34,15 +34,20 @@ PREP = "select_columns + rename"
 STM Transaction Report is too big for pipeui's 30s worker)."""
 
 
-def _prep(prefix: str, fields: tuple[str, ...]) -> dict[str, dict]:
-    """The rename to ``<prefix> <field>`` and the select of those names (pipeui orders the rename
-    first, so the select names the renamed columns)."""
-    renames = {A.KEY: f"{prefix} {A.KEY}", **{f: f"{prefix} {f}" for f in fields}}
+def _prep(prefix: str, fields: tuple[str, ...], named: dict[str, str] | None = None) -> dict[str, dict]:
+    """The rename to ``<prefix> <field>`` (or ``<prefix> <named[field]>``) and the select of those names
+    (pipeui orders the rename first, so the select names the renamed columns)."""
+    renames = {A.KEY: f"{prefix} {A.KEY}", **{f: f"{prefix} {f}" for f in fields},
+               **{f: f"{prefix} {name}" for f, name in (named or {}).items()}}
     return {"rename": {"renames": renames}, "select_columns": {"columns": list(renames.values()), "excluded": []}}
 
 
+TXN_ID = "-------------Transaction ID-------------"
+"""The STM Transaction Report's transaction ID header, as NetSuite exports it."""
+
 PREPS = {
-    "STM Transaction Report": _prep("Txn", T.TRANSACTION_REPORT_FIELDS),
+    # its transaction ID is for Zurich's Looker reports, which join on it for their Internal ID
+    "STM Transaction Report": _prep("Txn", T.TRANSACTION_REPORT_FIELDS, {TXN_ID: "Transaction ID"}),
     "Allianz AUS AC (UK format)": _prep("Addr", T.ADDRESS_FIELDS),
 }
 

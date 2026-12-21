@@ -37,6 +37,9 @@ EXAMPLES = {
     "Ascot AC": "AscotAccountCurrentSTMResults182 (1).csv",
     "Technical Premium": "Technical Premium 2026-10-02T0936.csv",
     "Allianz US AC": "AllianzAccountCurrentResults322.csv",
+    "Kentucky Taxes": "[DHD-910; Draft] Kentucky Taxes 2026-11-06T1022.csv",
+    "Allianz Expo Bookroll": "Allianz Expo Bookroll 2026-11-06.csv",
+    "Allianz UK Customer Type": "Allianz UK Customer Type 2026-12-03.csv",
     "Allianz UK AC": "AllianzUKAccountCurrentResults915.csv",
     "Allianz AUS AC (UK format)": "AllianzAUSAccountCurrentUKFormatResults846.csv",
     "Allianz AUS AC": "AllianzAUSAccountCurrentResults113.csv",
@@ -49,12 +52,16 @@ EXAMPLES = {
     "Chaucer AC": "ChaucerAccountCurrentSMResults976.csv",
     "Hartford UK AC": "HartfordUKAccountCurrentResults722.csv",
     "MSIG AUS AC": "MSIGAUSAccountCurrentResults101.csv",
+    "MSIG US AC": "MSIGUSAccountCurrentResults794.csv",
     "Endorsement Query": "Endorsement Query_2026-10-08-1409.csv",
+    "Policy Query": "Policy Query_2026-12-02-2016.csv",
     "MSIG Australia Risk BDX": "MSIG Australia Risk BDX 2026-10-09T1616.xlsx",
     "Allianz France AC": "AllianzFranceAccountCurrentResults316.csv",
     "Allianz Sweden AC": "AllianzSwedenAccountCurrentResults147.csv",
     "Allianz UK Branch of GmbH AC": "AllianzUKBranchofGmbHAccountCurrentResults629.csv",
     "Zurich AC": "ZurichAccountCurrentSTMResults540.csv",
+    "Zurich Crime Premium": "Zurich Crime Premium 2026-12-09.csv",
+    "MPL Master": "Masterfile-MPL-10.2026-2026-11-01.xlsx",
     "Exec Risks Zurich Premium Report":
         "Exec Risks Zurich Premium Report (need to remove first 3 columns before sending to carrier) 2026-10-02T1359.xlsx",
     "Aspen AC (balance update)": "AspenAccountCurrentBalanceUpdateResults85.csv",
@@ -65,8 +72,6 @@ EXAMPLES = {
     "Swiss Re Admitted": "SReAccountCurrentADMITTEDSTMResults526.csv",
     "Swiss Re Surplus": "SReAccountCurrentSURPLUSSTMResults123.csv",
     "Swiss Re US YTD": "SReAccountCurrentTDSTMResults406.csv",
-    "ER - Limits Merge Report": "ER - Limits Merge Report [updated] 2026-10-13T1035.csv",
-    "Antares Report - Sho Copy": "Antares Report - Sho Copy 2026-10-13T1037.csv",
 }
 
 # What the otc routes write back into Downloads — none of it may be loaded as an input.
@@ -129,7 +134,7 @@ def test_specs_are_valid_pipeui_sources():
     for spec in BDX_REPORTS:
         assert IngestionMethod.accepted(spec.ingestion_method)
         assert spec.primary_key
-        assert spec.system in ("netsuite", "looker", "masterfile")
+        assert spec.system in ("netsuite", "looker", "masterfile", "finance-tools")
 
 
 def test_deferred_inputs_are_not_also_reports():
@@ -141,7 +146,9 @@ def test_deferred_inputs_are_not_also_reports():
 def test_reports_for_route():
     day15 = {s.name for s in reports_for("day15")}
     assert {"Lloyds US Bordereau", "Swiss Re Admitted", "Swiss Re Surplus", "Swiss Re Canada YTD"} == day15
-    assert "Endorsements" in {s.name for s in reports_for("day5")}
+    day5 = {s.name for s in reports_for("day5")}
+    assert "Endorsements" in day5
+    assert "Policy Query" in day5 and "Germany report for Allianz" not in day5  # Allianz EU, 2026-12-03
     assert reports_for(None) == BDX_REPORTS
 
 

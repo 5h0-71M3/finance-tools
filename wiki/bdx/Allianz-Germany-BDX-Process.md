@@ -245,25 +245,31 @@ Report in PipeUI: **`Allianz Germany AC`** (Day 5). Run it from **Data → Allia
 → Build output files**. Set it up once with `uv run finance-tools allianz-intl-bdx setup`.
 
 **Inputs:** the NetSuite export (search 9002). The month's Masterfile, joined raw on
-`Internal ID`. The `BDX Policy List`, which supplies `Arch Segment` until the Masterfile has it.
-The `Germany report for Allianz` Looker, joined on `Netsuite ID`.
+`Internal ID`. The `BDX Policy List`, which supplies `Insurance Program` / `Multi-National Policy`
+when the Masterfile doesn't have them.
+`Policy Query` (Snowflake), joined on `Coalition Policy Number`, for the 18 EU taxes and the
+System Improvement / Business Interruption sublimits. It replaced the `Germany report for Allianz`
+Looker on 2026-12-03.
 
 **Steps** (function set `Allianz Germany BDX`): `allianz_deu_master_gate` → `allianz_intl_relabel` →
 `allianz_eu_tax_columns` → `allianz_eu_fill_limits` → `allianz_blank_earned_premium` →
 `allianz_intl_book` → `allianz_eu_formats`, then a column select.
 
-**Outputs:** three `.xlsx` files, one per book, and a control file:
+**Outputs:** four `.xlsx` files, one per book, and a control file:
 
 ```
 Allianz_Germany_AccountCurrentResults - <M>.<YYYY> - Runoff.xlsx
 Allianz_Germany_AccountCurrentResults - <M>.<YYYY> - Sub1bn.xlsx
 Allianz_Germany_AccountCurrentResults - <M>.<YYYY> - 1bn+.xlsx
+Allianz_Germany_AccountCurrentResults - <M>.<YYYY> - IIP1bn+.xlsx
 Allianz Germany Control - <YYYY-MM>.csv      (sum of Allianz Bound Premium)
 ```
 
-The book is set as follows. **Runoff** means `Policy Effective Date` is before 9/1/2026. Otherwise
-it is **1bn+** when `Arch Segment` is `Large Market` and **Sub1bn** when it is anything else,
-including blank. `Arch Segment` comes from the Master if it has it, otherwise from the Policy List.
+The book is set by the first rule that fits. **IIP1bn+** is a `Multi-National Policy` = Yes,
+whatever its date. **Runoff** means `Policy Effective Date` is before 9/1/2026. Otherwise it is
+**1bn+** when `Insurance Program` is `Large Market` and **Sub1bn** when it is anything else,
+including blank. `Insurance Program` comes from the Master, else the export's own column, else the
+Policy List; `Multi-National Policy` from the Master, else the Policy List. `Arch Segment` isn't used.
 
 **Validations:** `CARRIER_VALIDATIONS.md` lists the Germany/Denmark set:
 `allianz_commission_rate_matches_google_sheet`, `validate_carrier_bound_premium`,
@@ -273,13 +279,21 @@ them, so you attach them in the app. The multi-column ones (bound / net / commis
 not run until pipeui can bind more than one column per validation.
 
 > **Note: differences between otc and pipeui.**
-> - **The file is split.** pipeui writes three books, Runoff / Sub1bn / 1bn+, under new names. otc
+> - **Taxes and sublimits come from Policy Query** (since 2026-12-03), not the Looker. Each
+>   transaction gets its own Policy Query row (`External ID` = `NETSUITE_TRANSACTION_ID`) when that
+>   row's `PREMIUM` ties to `Total Bound Premium`. Endorsements and cancellations aren't in Policy
+>   Query, so they get the policy's row with a premium, and each tax is scaled by
+>   `Total Bound Premium` ÷ `PREMIUM`. Checked against every October 2026 EU send: the only
+>   differences were hand edits (Sweden 10057672, Slovenia).
+> - **Sublimit check.** Setup attaches `allianz_sublimits_within_aggregate_limit`: each sublimit must
+>   be no more than `Aggregate Total Limit`. A $0 transaction passes.
+> - **The file is split.** pipeui writes four books, Runoff / Sub1bn / 1bn+ / IIP1bn+, under new names. otc
 >   writes one file. The October 2026 send (11/6) went out split.
-> - **Slovenia.** pipeui adds an `SL Tax Amount` column at the end, from the Looker's
->   `Si Tax Amount (Local)`. It is blank unless there is a non-zero Slovenian tax. otc ignores
->   Slovenia, so its file is 107 columns and pipeui's is 108.
+> - **Slovenia.** pipeui adds an `SL Tax Amount` column at the end. Policy Query has no Slovenian
+>   tax, so it is **blank** for now (the user's call, 2026-12-03); fill it by hand if a policy has
+>   one. otc ignores Slovenia, so its file is 107 columns and pipeui's is 108.
 > - **Zero-premium rows.** pipeui forces every tax column to `0` where `Total Bound Premium` is 0.
->   otc keeps whatever the Looker has, signed positive. In October 2026, four Germany rows had the
+>   otc keeps whatever its Looker lookup has, signed positive. In October 2026, four Germany rows had the
 >   Looker repeat the policy's tax on a $0 transaction.
 > - **Formats.** pipeui writes dates back as `mm-dd-yy` text (`Retroactive Short Date` as
 >   `m/d/yyyy`). Yes/no columns it read as booleans go out as `Yes` / `No`, except `TCPA`, which stays

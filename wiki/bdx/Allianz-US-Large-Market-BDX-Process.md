@@ -83,16 +83,22 @@ script)". All the differences are also collected under
   both sides. A policy with no limits row comes across blank on all 21 columns.
   `Data Recovery and Computer Replacement Costs` was added in October 2026.
 
-### Allianz - Bookroll
+### Allianz Expo Bookroll
 
-- **`Allianz - Bookroll`**: **this NetSuite report hasn't been built yet.** When it exists, it
-  will supply the four bookroll columns (`Allianz Bookroll`, `NYFTZ`, `Captive Frontend` and
-  `FAC Reinsurance`) in the otc script. The otc plan is to de-duplicate it to **one row per
-  `Internal ID`**, keeping the first, and look it up with **`Internal ID`** as the key on both
-  sides. Until it exists, the otc script sends the four columns blank.
+- **`Allianz Expo Bookroll <date>.csv`** (pipeui, since October 2026). It drives `Allianz Bookroll`
+  (step 28). `finance-tools allianz-us-bdx expo-bookroll` builds it from the **Expo Renewal Book
+  Analysis Skill Sheet** workbook in Downloads: the Coalition policies matched as "Matched - Expo
+  renewal" (any confidence) on its `All Accounts` and `Outside Window` tabs, one row per policy.
+  `All Accounts` rolls up every month, so later transactions on an earlier month's renewal still
+  match. Re-run it whenever the sheet is updated. Look it up on **`Coalition Policy Number`**.
 
-  pipeui doesn't wait for this report. It fills three of the four columns from the Master tab
-  (steps 27-28).
+  You can also download just the `All Accounts` tab as CSV
+  (`Expo Renewal Book Analysis Skill Sheet - All Accounts.csv`). The command takes whichever file
+  is newer, `.xlsx` or `.csv`. With a CSV, it still reads `Outside Window` from the newest workbook
+  in Downloads. Keep a copy of the workbook there, or those policies drop out.
+
+  The NetSuite `Allianz - Bookroll` report the otc plan waits for was never built; otc still sends
+  the four bookroll columns blank.
 
 ## Looker Reports
 
@@ -119,6 +125,12 @@ script)". All the differences are also collected under
   **`Coalition Policy Number`** against the MPL report's **`Quote Coalition Policy Number`**. In
   pipeui the right-hand key is renamed `MPL Policy Number`.
 
+- **[Kentucky Taxes](https://thecoalitionworkshop.looker.com/)** (DHD-910, exports as
+  `[DHD-910; Draft] Kentucky Taxes <timestamp>.csv`). It supplies the four Kentucky columns on the
+  Admitted and Multi-National files (step 27). Download it **without row numbers**: a blank first
+  header makes pipeui read the file with no header. Look it up from the Account Current's
+  **`External ID`** against **`Transaction ID Extid`** (e.g. `CCP1085365-00-KY-1000-N`).
+
 ## Master File
 
 - **Master File** for the reporting month: the `Master` sheet of
@@ -136,7 +148,8 @@ script)". All the differences are also collected under
      that list. Apply it to each file separately.
   2. **Multi-National split** (step 2, pipeui only). Look up `Multi-National Policy` by
      **`Internal ID`** (Master) against **`Internal ID`** (Account Current).
-  3. **Bookroll flag** (step 28, pipeui only). Look up `Policy Version` on the same key.
+  3. **State Fee** (step 28, pipeui only). Look up `Surcharges Remitted to Carrier (Passthrough)`
+     on the same key.
 
   > Note: the two scripts fall back to the agency subsidiary slightly differently. The otc script
   > falls back row by row, and also treats a `Policy Subsidiary` of `0` as blank. pipeui treats
@@ -442,7 +455,7 @@ step 2 split and step 27 is the same on each pass.
     Extended Reporting Period, ERP Tail Date, Country, Primary Carrier, Excess Layer, Soft Delete,
     Binder Edit/Soft Delete Complete, Endorsement Label_endts, Endorsement Number,
     Endorsement UUID (endts only), Proof of Loss Preparation Expenses, Invoice Manipulation Sublimit,
-    Phising Sublimit, Funds Transfer Liability Sublimit, Criminal Reward Sublimit,
+    Phishing Sublimit, Funds Transfer Liability Sublimit, Criminal Reward Sublimit,
     Court Attendance Sublimit, MPL Sublimit, Breach Response Cost, Systems Integrity,
     Quote Coalition Policy Number, Endorsement Uuid, Endorsement Index, Endorsement Label,
     Endorsement Type, Cancellation or Reinstatement, Cancellation Reason, Cancellation Type,
@@ -457,12 +470,14 @@ step 2 split and step 27 is the same on each pass.
     Allianz Bound Cyber Premium, Allianz Net Cyber Premium
     ```
 
-    That's 142 columns, taken from the September 2026 file.
+    That's 142 columns, as on every October 2026 file. It's the September 2026 layout with
+    `Phising Sublimit` spelled **`Phishing Sublimit`**. If your export still says `Phising`, rename
+    it.
 
-    > Note: the list says `Phising Sublimit`. If your export spells it `Phishing Sublimit` (see
-    > step 12), rename it to match. The code doesn't show what pipeui does when a listed column is
-    > missing, so check that the column isn't blank in a pipeui build. The `check` command treats
-    > the two spellings as the same column only when it compares against a sent file.
+    > Note: Allianz's "Proposed Fields 2026.10.30" also respells `Tria Accepted`, `Endorsement Uuid`
+    > and `Anyone Claim (Unlimited Reinstatements)` (`TRIA`, `UUID`, `Any One Claim`). The October
+    > 2026 send kept the old spellings, so these files do too (the user's call, 2026-12-03). The
+    > `check` command treats either spelling as the same column.
 
     > Note (otc script): the otc script doesn't reorder. It writes the columns in the order the
     > saved search hands them over, then the endorsement columns, the STM columns and the eight
@@ -472,11 +487,11 @@ step 2 split and step 27 is the same on each pass.
 
 27. **Add the bookroll columns at the very end, in this order:**
 
-    | File | Bookroll columns |
-    |---|---|
-    | Admitted | `Allianz Bookroll, NYFTZ, Captive Frontend, FAC Reinsurance` |
-    | Multi-National | `Allianz Bookroll, NYFTZ, Captive Frontend, FAC Reinsurance` |
-    | Non-Admitted | `Allianz Bookroll, Captive Frontend, FAC Reinsurance` (no `NYFTZ`) |
+    | File | Columns after the step 26 list | Total |
+    |---|---|---|
+    | Admitted | `Allianz Bookroll, NYFTZ, Captive Frontend, FAC Reinsurance, State Fee, Kentucky Municipality Jurisdiction Name, Kentucky Insurance Surcharge (USD), Kentucky Municipal Tax (USD), Kentucky Collection Fee (USD)` | 151 |
+    | Multi-National | the same as Admitted | 151 |
+    | Non-Admitted | `Allianz Bookroll, Captive Frontend, FAC Reinsurance` (no `NYFTZ`, no state fee) | 145 |
 
     They go after everything else, including the eight derived premium columns at the end of the
     step 26 list. Because of `NYFTZ`, the files don't all have the same column count. The code's
@@ -484,14 +499,21 @@ step 2 split and step 27 is the same on each pass.
 
 28. **Fill the bookroll columns:**
 
-    - **`Allianz Bookroll`**: `Yes` when the Master tab's `Policy Version` starts with
-      `coalition_manuscripted` (compared without case), otherwise `No`.
+    - **`Allianz Bookroll`**: `Yes` when the row's `Coalition Policy Number` is on the Allianz Expo
+      Bookroll list (Reports), otherwise `No`. This replaced the manuscripted-`Policy Version` rule
+      in October 2026.
     - **`Captive Frontend`**: `No` on every row.
     - **`FAC Reinsurance`**: `No` on every row.
-    - **`NYFTZ`**: leave it blank. It was typed in by hand on the September 2026 file.
-
-    > Note: on the September 2026 file, `Allianz Bookroll` was also overridden by hand on 12 of
-    > the 36 manuscripted rows. The rule above doesn't reproduce those overrides.
+    - **`NYFTZ`**: typed in by hand on every `NY` row (e.g. `2-13000`, `2-50002`; ES asked for the
+      missing ones in the October review). The build leaves it blank; `bdx-checks` lists the `NY` rows
+      still blank, with their policy numbers.
+    - **Kentucky columns** (Admitted / Multi-National): from the Kentucky Taxes lookup, as numbers;
+      blank where the row has no match.
+    - **`State Fee`** (Admitted / Multi-National): on `FL`, `NJ`, `WV` and `KY` rows (`Insured State`),
+      the Master's `Surcharges Remitted to Carrier (Passthrough)` when it isn't 0. A `KY` row found in
+      Kentucky Taxes uses surcharge + municipal tax + collection fee instead (the passthrough leaves
+      out the collection fee). Everything else is blank. Rounded to cents. `bdx-checks` lists the
+      fee-state rows left blank: type the fee, or 0 (the October 2026 send had 0 on its FL rows).
 
     > Note (otc script): the otc script sends all four bookroll columns **blank**, because the
     > `Allianz - Bookroll` report hasn't been built.
@@ -524,9 +546,9 @@ file has always carried the suffix, and fixing it breaks the tie-out.
 ## Output
 
 ```
-AllianzAccountCurrentResults - Admitted - MM.YYYY.csv          <- all four bookroll columns
-AllianzAccountCurrentResults - Non-Admitted - MM.YYYY.csv      <- no NYFTZ
-AllianzAccountCurrentResults - Multi-National - MM.YYYY.xlsx   <- all four; pipeui only
+AllianzAccountCurrentResults - Admitted - MM.YYYY.csv          <- 151 columns
+AllianzAccountCurrentResults - Non-Admitted - MM.YYYY.csv      <- 145: no NYFTZ, no state fee
+AllianzAccountCurrentResults - Multi-National - MM.YYYY.xlsx   <- 151; pipeui only
 ```
 
 ## Anything else
@@ -553,6 +575,13 @@ to slightly less than the raw export (740 rows short on the November 2026 export
 
 `Allianz Bound Premium` comes straight from the Account Current export. You don't build it.
 
+**Check the Day.** With every Day 5 file in `Account Current/<month>/Day 5`, run
+`uv run finance-tools bdx-checks --month <YYYY-MM> --day 5`. Its Master side counts every Master
+line with `Allianz Quota Share` > 0 on the US subsidiary, including the $0 endorsements this build
+drops (step 10). So `Run-Off` and `Non-Admitted` usually show fewer file lines than Master lines
+with the premium tying exactly; the report then says "ties: the missing lines are $0". October
+2026: 601 vs 628 and 6,169 vs 6,205. November 2026: 502 vs 523 and 5,382 vs 5,407.
+
 # Running it in pipeui
 
 The new-paper files come from the same pipeui report as the Runoff file, **`Allianz US AC`**. Its
@@ -565,14 +594,15 @@ uv run finance-tools pipeui-register-bdx --route day5
 uv run finance-tools allianz-us-bdx setup
 ```
 
-`setup` needs an `Endorsements`, an STM Limits and an `MPL - Premium Breakdown` export in
-`~/Downloads`. You can run it again safely: it only changes what's missing or different. It wires
+`setup` needs an `Endorsements`, an STM Limits, an `MPL - Premium Breakdown`, a `Kentucky Taxes`
+and an `Allianz Expo Bookroll` file in `~/Downloads` (register the last two with
+`pipeui-register-bdx -n "Kentucky Taxes" -n "Allianz Expo Bookroll"`). You can run it again safely: it only changes what's missing or different. It wires
 up:
 
 - **`Allianz US Master`** to load the `Master` sheet of `Masterfile-Cyber-*.xlsx`, replacing
   last month's rows each time. Its own step, `allianz_master_columns`, keeps only the columns the
   join needs, prefixed `Master …`: `Internal ID`, `Allianz Quota Share`, the subsidiary,
-  `Policy Version` and `Multi-National Policy`. It also keeps `Vantage Quota Share` and
+  `Policy Version`, `Multi-National Policy` and the state fee passthrough. It also keeps `Vantage Quota Share` and
   `MSIG Quota Share`, which other carriers' gates use.
 - The joins on `Allianz US AC`:
 
@@ -582,16 +612,20 @@ up:
   | STM Limits Report | `Internal ID` | `Internal ID` |
   | MPL - Premium Breakdown | `Coalition Policy Number` | `MPL Policy Number` |
   | Allianz US Master | `Internal ID` | `Master Internal ID` |
+  | Kentucky Taxes | `External ID` | `KY Transaction ID` |
+  | Allianz Expo Bookroll | `Coalition Policy Number` | `Expo Policy Number` |
 
 - The **`Allianz US BDX`** function set: `allianz_master_gate`, `allianz_relabel_transactions`,
   `allianz_endorsement_package_keys`, `allianz_apply_limits`, `allianz_mpl_cyber_split`,
-  `allianz_us_book`, `allianz_us_commission_columns`, `allianz_bookroll_flags`,
+  `allianz_us_state_taxes`, `allianz_us_book`, `allianz_us_commission_columns`, `allianz_bookroll_flags`,
   `allianz_us_formats`, `allianz_us_column_names`. Then `select_columns` applies the step 26
   order plus the four bookroll columns and `Book`.
 - The outputs: one file per `Book` (each with its own column list), plus the control file.
 
 **Sources to load each month:** the Allianz US Account Current (search 6418), the STM Limits
-Report, Endorsements, MPL - Premium Breakdown, and the month's Masterfile from Google Drive.
+Report, Endorsements, MPL - Premium Breakdown, Kentucky Taxes (no row numbers), and the month's
+Masterfile from Google Drive. When the Expo Renewal Book Analysis sheet changes, run
+`uv run finance-tools allianz-us-bdx expo-bookroll` too.
 
 **Monthly run:** **Data → Allianz US AC → Outputs → Build output files**. It writes these to
 `output_dir` (`~/Downloads` by default):
@@ -611,8 +645,10 @@ uv run finance-tools allianz-us-bdx check --month 2026-09
 ```
 
 This compares each built file with the one in `Account Current/<month>/Day 5`, or in its
-`Allianz US` subfolder, where July and August 2026 were filed as `.xlsx`. The sent Admitted file
-spells the phishing column `Phishing Sublimit`. The check treats that as `Phising Sublimit`.
+`Allianz US` subfolder, where July and August 2026 were filed as `.xlsx`. The check reads
+either spelling of `Tria Accepted` / `Phishing Sublimit` / `Endorsement Uuid` / `Anyone Claim` as the
+same column, and ignores spaces around a header (the October 2026 Non-Admitted file has them on four
+premium columns).
 
 **Validations.** These are the Allianz US checks, ported from the old `AllianzUSValidation`:
 
@@ -644,7 +680,7 @@ The premium checks allow a $0.02 variance.
 | 3 | `Total MPL Premium` | MPL premium × quota share | 100% MPL premium |
 | 4 | `Allianz Bound MPL Premium` | quota share applied **twice** | applied once |
 | 5 | `Broker Commission %` / `MGA Commission %` | as NetSuite sent them | non-Large-Market programs: MGA `33.0%`, broker blank |
-| 6 | `Allianz Bookroll` | blank | `Yes`/`No` from Master `Policy Version` |
+| 6 | `Allianz Bookroll` | blank | `Yes`/`No` from the Allianz Expo Bookroll list |
 | 7 | `Captive Frontend` / `FAC Reinsurance` | blank | `No` |
 | 8 | `NYFTZ` | blank | blank (typed in by hand) |
 | 9 | Column order | saved search order | fixed list (step 26) + bookroll columns |

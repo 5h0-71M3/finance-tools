@@ -299,29 +299,41 @@ Branch of GmbH AC → Outputs → Build output files**. Set it up once with
 `uv run finance-tools allianz-intl-bdx setup`.
 
 **Inputs:** the NetSuite export (search 11161), the month's Masterfile (joined raw on
-`Internal ID`), the `BDX Policy List` (for `Arch Segment`), and the `Germany report for Allianz`
-Looker (joined on `Netsuite ID`).
+`Internal ID`), the `BDX Policy List` (for `Insurance Program` / `Multi-National Policy` when the Master lacks them), `Policy Query` (Snowflake), joined on `Coalition Policy Number`, for the 18 EU taxes and the
+System Improvement / Business Interruption sublimits. It replaced the `Germany report for Allianz`
+Looker on 2026-12-03.
 
 **Steps** (function set `Allianz UK Branch of GmbH BDX`): `allianz_ukbranch_master_gate` →
 `allianz_intl_relabel` → `allianz_eu_tax_columns` → `allianz_france_fill_limits` →
 `allianz_blank_earned_premium` → `allianz_intl_book` → `allianz_eu_formats`, then a column select.
 
-**Outputs:** three `.xlsx` books and a control file. Note the underscores in these names:
+**Outputs:** four `.xlsx` books and a control file. Note the underscores in these names:
 
 ```
 Allianz_UKBranchofGmbH_AccountCurrentResults_<M>.<YYYY>_Runoff.xlsx
 Allianz_UKBranchofGmbH_AccountCurrentResults_<M>.<YYYY>_Sub1bn.xlsx
 Allianz_UKBranchofGmbH_AccountCurrentResults_<M>.<YYYY>_1bn+.xlsx
+Allianz_UKBranchofGmbH_AccountCurrentResults_<M>.<YYYY>_IIP1bn+.xlsx
 Allianz UK Branch of GmbH Control - <YYYY-MM>.csv      (sum of Allianz Bound Premium)
 ```
 
-**Runoff** means `Policy Effective Date` is before 9/1/2026. After that, **1bn+** is
-`Arch Segment` = `Large Market` and **Sub1bn** is everything else, including blank.
+The first rule that fits decides the book. **IIP1bn+** is a `Multi-National Policy` = Yes, whatever
+its date (October 2026 sent one, 10682048, as `…_10.2026_IIP1bn+.xlsx`). **Runoff** means
+`Policy Effective Date` is before 9/1/2026. After that, **1bn+** is `Insurance Program` =
+`Large Market` and **Sub1bn** is everything else, including blank. `Arch Segment` isn't used.
 
 **Validations:** `CARRIER_VALIDATIONS.md` only covers Day 5 carriers, so it lists **no** check set
 for the UK Branch, and the setup command attaches none.
 
 > **Note: differences between otc and pipeui.**
+> - **Taxes and sublimits come from Policy Query** (since 2026-12-03), not the Looker. Each
+>   transaction gets its own Policy Query row (`External ID` = `NETSUITE_TRANSACTION_ID`) when that
+>   row's `PREMIUM` ties to `Total Bound Premium`. Endorsements and cancellations aren't in Policy
+>   Query, so they get the policy's row with a premium, and each tax is scaled by
+>   `Total Bound Premium` ÷ `PREMIUM`. Checked against every October 2026 EU send: the only
+>   differences were hand edits (Sweden 10057672, Slovenia).
+> - **Sublimit check.** Setup attaches `allianz_sublimits_within_aggregate_limit`: each sublimit must
+>   be no more than `Aggregate Total Limit`. A $0 transaction passes.
 > - **Subsidiary.** pipeui filters on Policy Subsidiary `… : Germany GmbH : UK Branch of GmbH`. otc
 >   filters on `… : Coalition Risk Solutions Ltd.` See the Overview note. This can change which
 >   rows are in the file.
@@ -329,7 +341,7 @@ for the UK Branch, and the setup command attaches none.
 >   `System Improvement Sublimit` / `Business Interruption Sublimit` straight after
 >   `Systems Integrity Restoration`. otc splits them around `Primary Carrier`, the France layout.
 >   Same 109 columns, different order.
-> - **The file is split** into Runoff / Sub1bn / 1bn+ under new names. otc writes one file.
+> - **The file is split** into Runoff / Sub1bn / 1bn+ / IIP1bn+ under new names. otc writes one file.
 > - **No French tax.** pipeui's 9% French tax fill is France-only. The UK Branch does not get it,
 >   which matches otc.
 > - **Zero-premium rows** get `0` in every tax column in pipeui.

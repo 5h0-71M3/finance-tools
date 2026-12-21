@@ -285,7 +285,8 @@ Two reports in PipeUI, both Day 5: **`Allianz AUS AC`** (AUS Format) and
 Set them up once with `uv run finance-tools allianz-intl-bdx setup`.
 
 **Inputs:** the NetSuite export (7537 or 8187), the month's Masterfile (joined raw on
-`Internal ID`), and the `BDX Policy List` (for `Arch Segment`). There is no Looker. The UK Format
+`Internal ID`), and the `BDX Policy List` (for `Insurance Program` / `Multi-National Policy` when
+the Master lacks them; the AUS-format search has no `Insurance Program` of its own). There is no Looker. The UK Format
 search also feeds the MSIG address join, so its columns arrive prefixed `Addr …` and are renamed
 back by the gate.
 
@@ -297,21 +298,33 @@ back by the gate.
   `allianz_eu_fill_limits` → `allianz_blank_earned_premium` → `allianz_intl_book` →
   `allianz_aus_formats` → `allianz_aus_uk_column_names`.
 
-**Outputs:** three `.xlsx` books per layout, plus a control file each:
+**Outputs:** four `.xlsx` books per layout, plus a control file each:
 
 ```
 AllianzAccount_Australia_CurrentResults - <M>.<YYYY> - All - Runoff.xlsx
-AllianzAccount_Australia_CurrentResults - <M>.<YYYY> - All - Non-LM.xlsx
-AllianzAccount_Australia_CurrentResults - <M>.<YYYY> - All - LM.xlsx
+AllianzAccount_Australia_CurrentResults - <M>.<YYYY> - All - Sub1bn.xlsx
+AllianzAccount_Australia_CurrentResults - <M>.<YYYY> - All - 1bn+.xlsx
+AllianzAccount_Australia_CurrentResults - <M>.<YYYY> - All - IIP1bn+.xlsx
 AllianzAccount_Australia_CurrentResults - <M>.<YYYY> - UK Format - Runoff.xlsx
-AllianzAccount_Australia_CurrentResults - <M>.<YYYY> - UK Format - Non-LM.xlsx
-AllianzAccount_Australia_CurrentResults - <M>.<YYYY> - UK Format - LM.xlsx
+AllianzAccount_Australia_CurrentResults - <M>.<YYYY> - UK Format - Sub1bn.xlsx
+AllianzAccount_Australia_CurrentResults - <M>.<YYYY> - UK Format - 1bn+.xlsx
+AllianzAccount_Australia_CurrentResults - <M>.<YYYY> - UK Format - IIP1bn+.xlsx
 Allianz AUS Control - <YYYY-MM>.csv              (sum of Annual Gross Written Premium)
 Allianz AUS (UK Format) Control - <YYYY-MM>.csv  (sum of Allianz Bound Premium)
 ```
 
-**Runoff** means `Policy Effective Date` is before 9/1/2026. After that, **LM** is `Arch Segment` =
-`Large Market` and **Non-LM** is everything else, including blank.
+The first rule that fits decides the book. **IIP1bn+** is a `Multi-National Policy` = Yes, whatever
+its date. **Runoff** means `Policy Effective Date` is before 9/1/2026. After that, **1bn+** is
+`Insurance Program` = `Large Market` and **Sub1bn** is everything else, including blank.
+`Arch Segment` isn't used. This is the same rule, with the same names, as Germany, Denmark, the UK,
+France, Sweden and UK Branch.
+
+> **Note: file names.** The September 2026 send named these books **Non-LM / LM**. October went out as
+> `Run-off` / `Sub1bn New`. From November 2026 Australia uses Runoff / Sub1bn / 1bn+ / IIP1bn+ like every
+> other country. `bdx-checks` still recognises the old Non-LM / LM names.
+>
+> Admitted / non-admitted isn't split for Australia. Every row's `Market` and `Insurance Program` is
+> `AUSTRALIA`, so there is no field to split on. That waits on a source.
 
 **Validations:** `CARRIER_VALIDATIONS.md` lists three Australia checks, ported from the legacy
 `AustraliaValidation`. Australia does **not** get the standard premium checks. The setup command
@@ -330,7 +343,7 @@ doesn't attach them, so attach them in the app, binding `tbp` to `Annual Gross W
 > (AUS step 7), the two breakdown checks will also fail on non-100% rows.
 
 > **Note: differences between otc and pipeui.**
-> - **Files.** pipeui writes **`.xlsx`**, split into Runoff / Non-LM / LM, under new names, with no
+> - **Files.** pipeui writes **`.xlsx`**, split into Runoff / Sub1bn / 1bn+ / IIP1bn+, under new names, with no
 >   row-number column. otc writes one CSV per layout with a row-number column.
 > - **UK Format limits.** pipeui cleans `Proof of Loss Preparation Expenses`, `Phising Sublimit`
 >   and `Breach Response Cost` too (blank → 0, whole number, premium's sign). It uses the

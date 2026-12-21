@@ -406,7 +406,7 @@ Work through these in order. Some steps depend on an earlier one, and those are 
     Extended Reporting Period, ERP Tail Date, Country, Primary Carrier, Excess Layer, Soft Delete,
     Binder Edit/Soft Delete Complete, Endorsement Label_endts, Endorsement Number,
     Endorsement UUID (endts only), Proof of Loss Preparation Expenses, Invoice Manipulation Sublimit,
-    Phising Sublimit, Funds Transfer Liability Sublimit, Criminal Reward Sublimit,
+    Phishing Sublimit, Funds Transfer Liability Sublimit, Criminal Reward Sublimit,
     Court Attendance Sublimit, MPL Sublimit, Breach Response Cost, Systems Integrity,
     Quote Coalition Policy Number, Endorsement Uuid, Endorsement Index, Endorsement Label,
     Endorsement Type, Cancellation or Reinstatement, Cancellation Reason, Cancellation Type,
@@ -421,12 +421,10 @@ Work through these in order. Some steps depend on an earlier one, and those are 
     Allianz Bound Cyber Premium, Allianz Net Cyber Premium
     ```
 
-    That's 142 columns, taken from the September 2026 file.
-
-    > Note: the list says `Phising Sublimit`. If your export spells it `Phishing Sublimit` (see
-    > step 12), rename it to match. The code doesn't show what pipeui does when a listed column is
-    > missing, so check that the column isn't blank in a pipeui build. The `check` command treats
-    > the two spellings as the same column only when it compares against a sent file.
+    That's 142 columns, as on the October 2026 file: the September 2026 layout with
+    `Phising Sublimit` spelled **`Phishing Sublimit`**. If your export still says `Phising`, rename it.
+    Runoff gets none of the new Admitted columns (State Fee, Kentucky). It also keeps the old
+    spellings `Tria Accepted`, `Endorsement Uuid` and `Anyone Claim`, as do the new-paper files.
 
     > Note (otc script): the otc script doesn't reorder. It writes the columns in the order the
     > saved search hands them over, then the endorsement columns, the STM columns and the eight
@@ -484,6 +482,12 @@ over $0.05 matter.
 
 `Allianz Bound Premium` comes straight from the Account Current export. You don't build it.
 
+**Check the Day.** `uv run finance-tools bdx-checks --month <YYYY-MM> --day 5` compares this file
+with the Master (lines effective before 7/13/2026 with `Allianz Quota Share` > 0 on the US
+subsidiary). The Master also counts the $0 endorsements this build drops (step 10), so the file has
+fewer lines with the same premium, and the report says "ties: the missing lines are $0". October
+2026: 601 lines vs the Master's 628; November 2026: 502 vs 523.
+
 # Running it in pipeui
 
 Allianz US is one pipeui report, **`Allianz US AC`**. It builds this file and the new-paper files
@@ -496,8 +500,8 @@ uv run finance-tools pipeui-register-bdx --route day5
 uv run finance-tools allianz-us-bdx setup
 ```
 
-`setup` needs an `Endorsements`, an STM Limits and an `MPL - Premium Breakdown` export in
-`~/Downloads`. If one is missing, it stops with `No export in ~/Downloads for [...]`. You can run
+`setup` needs an `Endorsements`, an STM Limits, an `MPL - Premium Breakdown`, a `Kentucky Taxes`
+and an `Allianz Expo Bookroll` file in `~/Downloads` (the last two only feed the new-paper files). If one is missing, it stops with `No export in ~/Downloads for [...]`. You can run
 it again safely: it only changes what's missing or different. It wires up:
 
 - **`Allianz US Master`** to load the `Master` sheet of `Masterfile-Cyber-*.xlsx`, replacing
@@ -510,10 +514,12 @@ it again safely: it only changes what's missing or different. It wires up:
   | STM Limits Report | `Internal ID` | `Internal ID` |
   | MPL - Premium Breakdown | `Coalition Policy Number` | `MPL Policy Number` |
   | Allianz US Master | `Internal ID` | `Master Internal ID` |
+  | Kentucky Taxes | `External ID` | `KY Transaction ID` |
+  | Allianz Expo Bookroll | `Coalition Policy Number` | `Expo Policy Number` |
 
 - The **`Allianz US BDX`** function set, which runs steps 2-25 above in this order:
   `allianz_master_gate`, `allianz_relabel_transactions`, `allianz_endorsement_package_keys`,
-  `allianz_apply_limits`, `allianz_mpl_cyber_split`, `allianz_us_book`,
+  `allianz_apply_limits`, `allianz_mpl_cyber_split`, `allianz_us_state_taxes`, `allianz_us_book`,
   `allianz_us_commission_columns`, `allianz_bookroll_flags`, `allianz_us_formats`,
   `allianz_us_column_names`. Then `select_columns` applies the column order from step 26, plus a
   `Book` column.

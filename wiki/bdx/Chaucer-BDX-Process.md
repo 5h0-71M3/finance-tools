@@ -413,3 +413,28 @@ them.
   It's worth agreeing a fixed list with the team.
 - **Commission rate.** There's no automatic check. Confirm against the OTC sheet when in doubt (see
   the sanity checks).
+
+
+# Running it in pipeui
+
+Report in pipeui: **`Chaucer AC`** (Day 10), built from otc's `ChaucerBDX` on 2026-12-09.
+Set it up once with `uv run finance-tools allianz-intl-bdx setup --country chaucer` (re-runnable; it
+only changes what's missing). Each month: download the exports into Downloads (pipeui's watch folder
+loads them), load the month's Cyber Masterfile (the `Master` report), then **Data → Chaucer AC → Outputs → Build output files**.
+`uv run finance-tools allianz-intl-bdx check --month <YYYY-MM> --country chaucer` builds the same files
+and diffs them with what was sent.
+
+**Inputs:** the NetSuite export (search 6170), the Master (raw, on `Internal ID`) and the STM Limits
+report (Surplus 3.0, prepped to `Lim *`, on `Internal ID`).
+
+**Steps** (function set `Chaucer US BDX`): `chaucer_master_gate` → `chaucer_limits` (the Surplus 3.0
+columns; each limit filled with the GWP's sign and × `Chaucer %` once) → `chaucer_date_book`
+(`Policy Effective Date` from 10/1/2025 → Post October 2025, else Post July 2024) → `carrier_ac_formats`.
+
+**Outputs:** `ChaucerAccountCurrent-<Month> <YYYY> (Post July 2024).xlsx`, `… (Post October 2025).xlsx`
+(107 columns) and `Chaucer US Control - <YYYY-MM>.csv`. The NJ tabs aren't built.
+
+> **Parity.** October 2026: every cell matches today's otc. The October send differs where otc applied
+> `Chaucer %` twice (fixed in otc 2026-11-20) and on `Module` (blank in the 11-06 export, filled in
+> the send). **November 2026:** rows match, but the send left the coverage limits at 100%; pipeui
+> (and otc) multiply them by `Chaucer %`. Which one Chaucer should get is an open question.

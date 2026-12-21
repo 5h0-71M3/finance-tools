@@ -19,8 +19,11 @@ BOOKS = ("Runoff", "Admitted", "Non-Admitted", "Multi-National")
 XLSX_BOOKS = ("Multi-National",)
 """Books written as .xlsx (the rest are .csv, as otc writes them)."""
 
-# The deliverable's columns, in order (Sept 2026 send). Runoff stops at the cyber premium;
-# the new-paper books add the bookroll columns, and only Admitted gets NYFTZ.
+# The deliverable's columns, in order: Allianz's "Proposed Fields 2026.10.30" (the Sept 2026 send
+# with four headers respelled, plus State Fee and the Kentucky columns). The new-paper books add the
+# bookroll columns; Admitted (and Multi-National, which mirrors it) also get NYFTZ, State Fee and the
+# Kentucky columns. Runoff is unchanged from the Sept send: it stops at the cyber premium and keeps
+# the old spellings (RUNOFF_COLUMNS).
 BASE_COLUMNS: tuple[str, ...] = (
     "Internal ID", "External ID", "Insured Name", "Insured Primary URL", "Policy Type", "Policy Number",
     "Module", "Full Policy", "Coalition Policy Number", "Policy Effective Date", "Policy Expiration Date",
@@ -44,7 +47,7 @@ BASE_COLUMNS: tuple[str, ...] = (
     "Extended Reporting Period", "ERP Tail Date", "Country", "Primary Carrier", "Excess Layer", "Soft Delete",
     "Binder Edit/Soft Delete Complete", "Endorsement Label_endts", "Endorsement Number",
     "Endorsement UUID (endts only)", "Proof of Loss Preparation Expenses", "Invoice Manipulation Sublimit",
-    "Phising Sublimit", "Funds Transfer Liability Sublimit", "Criminal Reward Sublimit",
+    "Phishing Sublimit", "Funds Transfer Liability Sublimit", "Criminal Reward Sublimit",
     "Court Attendance Sublimit", "MPL Sublimit", "Breach Response Cost", "Systems Integrity",
     "Quote Coalition Policy Number", "Endorsement Uuid", "Endorsement Index", "Endorsement Label",
     "Endorsement Type", "Cancellation or Reinstatement", "Cancellation Reason", "Cancellation Type",
@@ -58,17 +61,29 @@ BASE_COLUMNS: tuple[str, ...] = (
     "Total MPL Premium", "Allianz Bound MPL Premium", "Allianz Net MPL Premium", "Total Cyber Premium",
     "Allianz Bound Cyber Premium", "Allianz Net Cyber Premium",
 )
+# Allianz's proposed spellings (old → proposed). The Oct 2026 send kept the old ones (only 'Phishing'
+# changed), and so do the builds; the check still reads a file in either spelling.
+HEADER_ALIASES = {
+    "Tria Accepted (Yes / No)": "TRIA Accepted (Yes / No)",
+    "Phising Sublimit": "Phishing Sublimit",
+    "Endorsement Uuid": "Endorsement UUID",
+    "Anyone Claim (Unlimited Reinstatements)": "Any One Claim (Unlimited Reinstatements)",
+}
+RUNOFF_COLUMNS: tuple[str, ...] = BASE_COLUMNS
+"""Runoff's file header: the Oct 2026 send's (142 columns, the Sept layout with 'Phishing Sublimit')."""
+STATE_TAX_COLUMNS: tuple[str, ...] = (
+    "State Fee", "Kentucky Municipality Jurisdiction Name", "Kentucky Insurance Surcharge (USD)",
+    "Kentucky Municipal Tax (USD)", "Kentucky Collection Fee (USD)",
+)
 BOOK_COLUMNS: dict[str, tuple[str, ...]] = {
-    "Runoff": BASE_COLUMNS,
-    "Admitted": BASE_COLUMNS + ("Allianz Bookroll", "NYFTZ", "Captive Frontend", "FAC Reinsurance"),
+    "Runoff": RUNOFF_COLUMNS,
+    "Admitted": BASE_COLUMNS + ("Allianz Bookroll", "NYFTZ", "Captive Frontend", "FAC Reinsurance") + STATE_TAX_COLUMNS,
     "Non-Admitted": BASE_COLUMNS + ("Allianz Bookroll", "Captive Frontend", "FAC Reinsurance"),
-    "Multi-National": BASE_COLUMNS + ("Allianz Bookroll", "NYFTZ", "Captive Frontend", "FAC Reinsurance"),
+    "Multi-National": BASE_COLUMNS + ("Allianz Bookroll", "NYFTZ", "Captive Frontend", "FAC Reinsurance")
+    + STATE_TAX_COLUMNS,
 }
 PIPELINE_COLUMNS: tuple[str, ...] = BOOK_COLUMNS["Admitted"] + ("Book",)
-"""What the pipeline's select_columns step keeps, in order."""
-
-# The sent Admitted file spells it 'Phishing'; every other file (and NetSuite) says 'Phising'.
-HEADER_ALIASES = {"Phishing Sublimit": "Phising Sublimit"}
+"""What the pipeline's select_columns step keeps, in order (proposed spellings; Runoff renames back)."""
 
 KEY = "Internal ID"
 BOUND_PREMIUM = "Allianz Bound Premium"
@@ -149,7 +164,10 @@ class BookParity:
 
 def compare_book(book: str, built: pd.DataFrame, sent: pd.DataFrame, n_examples: int = 3) -> BookParity:
     """Rows only on one side (by Internal ID) and, for shared rows, cells that differ per column."""
-    sent = sent.rename(columns=HEADER_ALIASES)
+    # headers compared without surrounding spaces (Excel's accounting format padded four Oct 2026
+    # Non-Admitted premium headers) and in either spelling
+    built = built.rename(columns=lambda c: HEADER_ALIASES.get(str(c).strip(), str(c).strip()))
+    sent = sent.rename(columns=lambda c: HEADER_ALIASES.get(str(c).strip(), str(c).strip()))
     built_ids = built[KEY].astype(str)
     sent_ids = sent[KEY].astype(str)
     only_built = sorted(set(built_ids) - set(sent_ids))
@@ -207,10 +225,19 @@ AC_SAMPLE = "AllianzAccountCurrentResults871.csv"
 """Example file names: a report renamed in pipeui (e.g. "Allianz Master File") is found by the
 pattern that claims them."""
 """The month's Cyber Masterfile in Account Current/<YYYY-MM>, e.g. Masterfile-Cyber-9.2026-2026-10-01.xlsx."""
+KENTUCKY_REPORT = "Kentucky Taxes"
+EXPO_REPORT = "Allianz Expo Bookroll"
+# finance-tools writes it from the Expo Renewal Book Analysis sheet: "Allianz Expo Bookroll YYYY-MM-DD.csv".
+EXPO_FILE = "Allianz Expo Bookroll {date}.csv"
+EXPO_SHEETS = ("All Accounts", "Outside Window")
+# Account-level tabs; All Accounts rolls up every monthly tab (Jul-26 from 7/15 to Dec-26).
+EXPO_MATCHED = "Matched - Expo renewal"
+# The only Match Status that goes out as Allianz Bookroll (any confidence: Confirmed / High / Review).
+"""Looker DHD-910, e.g. ``[DHD-910; Draft] Kentucky Taxes 2026-11-06T1022.csv`` (manifest pattern)."""
 FUNCTION_SET = "Allianz US BDX"
 SET_MEMBERS = (  # the gate first: it cuts the full-history Account Current to the month's rows
     "allianz_master_gate", "allianz_relabel_transactions", "allianz_endorsement_package_keys",
-    "allianz_apply_limits", "allianz_mpl_cyber_split", "allianz_us_book", "allianz_us_commission_columns",
+    "allianz_apply_limits", "allianz_mpl_cyber_split", "allianz_us_state_taxes", "allianz_us_book", "allianz_us_commission_columns",
     "allianz_bookroll_flags", "allianz_us_formats", "allianz_us_column_names",
 )
 TRANSFORMS_FILE = "pipeui_functions/allianz_us/transforms.py"
@@ -269,7 +296,58 @@ def _ensure_function_step(client, source_id: str, function_id: str, name: str) -
     return True
 
 
-def setup_pipeline(client, endorsements_file: str, limits_file: str, mpl_file: str) -> list[str]:
+def _expo_tab_policies(accounts: pd.DataFrame, sheet: str) -> pd.DataFrame:
+    """One account-level tab → one row per ``C-`` policy matched as an Expo renewal."""
+    accounts = accounts[accounts["Match Status"].str.strip().eq(EXPO_MATCHED)]
+    policies = accounts.assign(**{"Coalition Policy Number": accounts["Coalition Policy #(s)"].str.split(",")})
+    policies = policies.explode("Coalition Policy Number")
+    policies["Coalition Policy Number"] = policies["Coalition Policy Number"].str.strip()
+    policies = policies[policies["Coalition Policy Number"].str.startswith("C-", na=False)]
+    return policies.assign(**{"Source Sheet": sheet})
+
+
+def expo_bookroll_policies(path: Path, outside_window: Path | None = None) -> pd.DataFrame:
+    """The Expo Renewal Book Analysis sheet → one row per Coalition policy matched as an Expo renewal.
+
+    Reads the account-level tabs (two title rows above the header), keeps Match Status
+    "Matched - Expo renewal" at any confidence, and splits the comma-joined ``Coalition Policy #(s)``.
+    A policy on both tabs is kept once (All Accounts first).
+
+    ``path`` is the workbook (.xlsx: All Accounts + Outside Window) or a CSV download of the
+    All Accounts tab; for a CSV, ``outside_window`` is a workbook to take the Outside Window tab from."""
+    path = Path(path)
+    if path.suffix.lower() == ".csv":
+        frames = [_expo_tab_policies(pd.read_csv(path, header=2, dtype=str), EXPO_SHEETS[0])]
+        if outside_window is not None:
+            tab = pd.read_excel(outside_window, sheet_name=EXPO_SHEETS[1], header=2, dtype=str)
+            frames.append(_expo_tab_policies(tab, EXPO_SHEETS[1]))
+    else:
+        frames = [_expo_tab_policies(pd.read_excel(path, sheet_name=sheet, header=2, dtype=str), sheet)
+                  for sheet in EXPO_SHEETS]
+    columns = ["Coalition Policy Number", "Match Status", "Match Confidence", "AGCS Insured Name",
+               "AGCS Policy #(s)", "Source Sheet"]
+    return pd.concat(frames)[columns].drop_duplicates("Coalition Policy Number").reset_index(drop=True)
+
+
+def _step_id(step: dict) -> str:
+    """A step's id for ``reorder``: built-ins' ``step_id``, functions' and sets' ``source_function_map_id``."""
+    return step.get("step_id") or step["source_function_map_id"]
+
+
+def _joins_first(client, source_id: str) -> bool:
+    """Reorders the report's steps so every join runs before anything else (keeping each group's
+    order). Returns whether the order changed."""
+    steps = client.pipeline(source_id)
+    joins = [s for s in steps if s.get("builtin_type") == "join"]
+    ordered = joins + [s for s in steps if s.get("builtin_type") != "join"]
+    if [_step_id(s) for s in ordered] == [_step_id(s) for s in steps]:
+        return False
+    client.reorder(source_id, [_step_id(s) for s in ordered])
+    return True
+
+
+def setup_pipeline(client, endorsements_file: str, limits_file: str, mpl_file: str,
+                   kentucky_file: str | None = None, expo_file: str | None = None) -> list[str]:
     """Wires Allianz US in pipeui; safe to re-run (only what's missing or different changes).
 
     - "Allianz US Master" loads the Masterfile's Master sheet, replacing last month's rows;
@@ -282,13 +360,16 @@ def setup_pipeline(client, endorsements_file: str, limits_file: str, mpl_file: s
     """
     done = []
     client.scan_functions()
-    fn = _function_ids(client, SET_MEMBERS + ("mpl_premium_by_policy", "allianz_master_columns"))
+    fn = _function_ids(client, SET_MEMBERS + ("mpl_premium_by_policy", "allianz_master_columns", "kentucky_tax_columns",
+                                         "expo_bookroll_columns"))
     sources = client.sources()
     ac = _report_for(sources, AC_REPORT, AC_SAMPLE)
     endorsements = _report_for(sources, "Endorsements", endorsements_file)
     limits = _report_for(sources, "STM Limits Report", limits_file)
     mpl = _report_for(sources, "MPL - Premium Breakdown", mpl_file)
     master = _report_for(sources, MASTER_REPORT, MASTER_SAMPLE)
+    kentucky = _report_for(sources, KENTUCKY_REPORT, kentucky_file)
+    expo = _report_for(sources, EXPO_REPORT, expo_file)
 
     master_settings = {"sheet_name": MASTER_SHEET, "ingestion_method": "replace", "pattern": MASTER_PATTERN,
                        "period_regex": MASTER_PERIOD}
@@ -296,7 +377,8 @@ def setup_pipeline(client, endorsements_file: str, limits_file: str, mpl_file: s
         client.patch_source(master["source_id"], master_settings)
         done.append(f"{MASTER_REPORT}: loads the {MASTER_SHEET!r} sheet of Masterfile-Cyber-*.xlsx, replacing all rows")
 
-    for source, function in ((mpl, "mpl_premium_by_policy"), (master, "allianz_master_columns")):
+    for source, function in ((mpl, "mpl_premium_by_policy"), (master, "allianz_master_columns"),
+                             (kentucky, "kentucky_tax_columns"), (expo, "expo_bookroll_columns")):
         if _ensure_function_step(client, source["source_id"], fn[function], function):
             done.append(f"attached {function} to {source['source_name']}")
 
@@ -305,6 +387,8 @@ def setup_pipeline(client, endorsements_file: str, limits_file: str, mpl_file: s
         (limits, KEY, KEY, False),
         (mpl, "Coalition Policy Number", "MPL Policy Number", True),
         (master, KEY, "Master Internal ID", True),
+        (kentucky, "External ID", "KY Transaction ID", True),
+        (expo, "Coalition Policy Number", "Expo Policy Number", True),
     )
     steps = client.pipeline(ac["source_id"])
     joined = {s["builtin_config"]["right_source_id"] for s in steps if s.get("builtin_type") == "join"}
@@ -316,6 +400,10 @@ def setup_pipeline(client, endorsements_file: str, limits_file: str, mpl_file: s
             "on": [{"left_col": left_col, "right_col": right_col}], "keep_columns": "all",
         })
         done.append(f"joined {right['source_name']} on {left_col} = {right_col}")
+
+    # pipeui appends a new join at the end; the set reads the joined columns, so joins go first.
+    if _joins_first(client, ac["source_id"]):
+        done.append("moved the joins ahead of the set")
 
     set_id = client.save_function_set(
         FUNCTION_SET, [fn[name] for name in SET_MEMBERS],
@@ -340,6 +428,13 @@ def setup_pipeline(client, endorsements_file: str, limits_file: str, mpl_file: s
     if as_saved != OUTPUTS or current["summary"] != {**CONTROL_FILE}:
         client.save_outputs(ac["source_id"], OUTPUTS, CONTROL_FILE)
         done.append(f"saved {len(OUTPUTS)} outputs ({', '.join(BOOKS)}) and the Day 5 control file")
+
+    # Runoff used to rename the proposed spellings back (Nov 2026). The builds now use the sent spellings,
+    # so that rename step goes.
+    runoff_id = next(o["output_id"] for o in client.outputs(ac["source_id"])["outputs"] if o["name"] == "Runoff")
+    for step in [s for s in client.pipeline(runoff_id) if s.get("builtin_type") == "rename"]:
+        client.detach_builtin(runoff_id, step["step_id"])
+        done.append("Runoff: removed its rename step (the headers are the sent ones already)")
     return done
 
 

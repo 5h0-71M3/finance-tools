@@ -20,7 +20,9 @@ Pipeline on the report, in order (``finance-tools vantage-bdx setup`` wires it):
 
 Rules checked against the July and September 2026 sends:
 - The month's rows are the ones the month's Master tab gives Vantage a share of.
-- Every limit column is the STM Limits report's 100% limit × Vantage Quota Share %, blank as 0.
+- Every limit column is the STM Limits report's 100% limit × Vantage Quota Share %, blank as 0,
+  cut to a whole number toward zero (otc ``astype(int)``).
+- A soft delete always goes out as 'Endorsement' (otc ``cancel_mod=False``).
 - Module is the Full Policy's version suffix (``CCP1097926-03`` → 3), 0 when it has none.
 - Employee Count and Attachment Point come from Antares (Looker 4136); an excess layer with an
   attachment point goes out with SIR 0 (otc VantageBDX).
@@ -28,6 +30,7 @@ Rules checked against the July and September 2026 sends:
 """
 import json
 
+import numpy as np
 import pandas as pd
 
 # Limit columns, as the joined report names them (the STM Limits report's names). All of them go
@@ -121,7 +124,8 @@ def vantage_relabel_transactions(df: pd.DataFrame) -> pd.DataFrame:
     """Soft deletes and binder edits relabelled (otc ``clean_description``, as the Allianz US
     transforms do; Transaction Type and External ID are left as NetSuite sends them).
 
-    - soft delete → 'Cancellation - Flat' when TBP < 0, else 'Endorsement'
+    - soft delete → 'Endorsement', whatever the premium (otc VantageBDX passes ``cancel_mod=False``,
+      so a negative soft delete is not turned into a 'Cancellation - Flat')
     - binder edit (External ID ending BE1/BE3/BE5, not an Endorsement) → 'Cancellation - Flat'
       when TBP < 0, 'Reinstatement' when TBP > 0
     """
@@ -129,9 +133,7 @@ def vantage_relabel_transactions(df: pd.DataFrame) -> pd.DataFrame:
     tbp = _num(df["Total Bound Premium"]).fillna(0)
     description = df["Transaction Description"].astype("string").fillna("")
 
-    soft = description == "soft delete"
-    description = description.mask(soft & (tbp < 0), "Cancellation - Flat")
-    description = description.mask(soft & ~(tbp < 0), "Endorsement")
+    description = description.mask(description == "soft delete", "Endorsement")
 
     last_segment = df["External ID"].astype("string").fillna("").str.split("-").str[-1]
     binder_edit = last_segment.isin(["BE1", "BE3", "BE5"]) & (description != "Endorsement")
@@ -142,12 +144,14 @@ def vantage_relabel_transactions(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def vantage_apply_limits(df: pd.DataFrame) -> pd.DataFrame:
-    """Limit columns as numbers (blank → 0), scaled to Vantage's quota share."""
+    """Limit columns as numbers (blank → 0), scaled to Vantage's quota share and cut to a whole
+    number toward zero and written as an integer, as otc's ``aspen_fix_string_to_limit``
+    (``astype(int)``) does: 312.5 → 312."""
     df = df.copy()
     quota_share = _pct(df[QUOTA_SHARE])
     for field in LIMIT_FIELDS:
         if field in df.columns:
-            df[field] = _limit(df[field]) * quota_share
+            df[field] = np.trunc(_limit(df[field]) * quota_share).astype("int64")
     return df
 
 

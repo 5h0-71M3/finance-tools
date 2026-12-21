@@ -275,3 +275,26 @@ folders. Check with the team before you send an empty one.
 > apart from "this one New York policy". If a second NY insured shows up, confirm before you move
 > it.
 
+
+# Running it in pipeui
+
+Report in pipeui: **`MSIG US AC`** (Day 10, NetSuite search 10165), built from otc's `MSIGUSBDX` on
+2026-12-09.
+Set it up once with `uv run finance-tools allianz-intl-bdx setup --country msig-us` (re-runnable; it
+only changes what's missing). Each month: download the exports into Downloads (pipeui's watch folder
+loads them), load the month's Cyber Masterfile (the `Master` report), then **Data → MSIG US AC → Outputs → Build output files**.
+`uv run finance-tools allianz-intl-bdx check --month <YYYY-MM> --country msig-us` builds the same files
+and diffs them with what was sent.
+
+**Inputs:** the NetSuite export `MSIGUSAccountCurrentResults`, the Master (raw) and the STM Limits
+report (`Lim *`), both on `Internal ID`.
+
+**Steps** (function set `MSIG US BDX`): `msig_us_master_gate` → `msig_us_limits` (two STM limit columns,
+relabel, System Integrity Restoration filled, the new limits × MSIG Quota Share) → `msig_us_ny_book`
+(`Insured State` = NY → the Transverse file) → `carrier_ac_formats`.
+
+**Outputs:** `Coalition - MSIG US - <Month> <YYYY> BDX Report.xlsx` (93 columns),
+`Coalition - MSIG US - Transverse - <Month> <YYYY> BDX Report.xlsx` (the NY rows, 92 columns, without
+`Internal ID.1`) and `MSIG US Control - <YYYY-MM>.csv`.
+
+> **Parity.** October and November 2026: both files match every cell of the send.

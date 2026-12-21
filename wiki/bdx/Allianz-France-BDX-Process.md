@@ -271,31 +271,43 @@ Report in PipeUI: **`Allianz France AC`** (Day 10). Run it from **Data → Allia
 Build output files**. Set it up once with `uv run finance-tools allianz-intl-bdx setup`.
 
 **Inputs:** the NetSuite export (search 10174), the month's Masterfile (joined raw on
-`Internal ID`), the `BDX Policy List` (for `Arch Segment`), and the `Germany report for Allianz`
-Looker (joined on `Netsuite ID`).
+`Internal ID`), the `BDX Policy List` (for `Insurance Program` / `Multi-National Policy` when the Master lacks them), `Policy Query` (Snowflake), joined on `Coalition Policy Number`, for the 18 EU taxes and the
+System Improvement / Business Interruption sublimits. It replaced the `Germany report for Allianz`
+Looker on 2026-12-03.
 
 **Steps** (function set `Allianz France BDX`): `allianz_fra_master_gate` → `allianz_intl_relabel` →
 `allianz_eu_tax_columns` → `allianz_fra_french_tax` → `allianz_france_fill_limits` →
 `allianz_blank_earned_premium` → `allianz_intl_book` → `allianz_eu_formats`, then a column select
 that gives the same 109 columns in the same order as above.
 
-**Outputs:** three `.xlsx` books and a control file:
+**Outputs:** four `.xlsx` books and a control file:
 
 ```
 Allianz_France_AccountCurrentResults - <M>.<YYYY> - Runoff.xlsx
 Allianz_France_AccountCurrentResults - <M>.<YYYY> - Sub1bn.xlsx
 Allianz_France_AccountCurrentResults - <M>.<YYYY> - 1bn+.xlsx
+Allianz_France_AccountCurrentResults - <M>.<YYYY> - IIP1bn+.xlsx
 Allianz France Control - <YYYY-MM>.csv      (sum of Allianz Bound Premium)
 ```
 
-**Runoff** means `Policy Effective Date` is before 9/1/2026. After that, **1bn+** is
-`Arch Segment` = `Large Market` and **Sub1bn** is everything else, including blank.
+The first rule that fits decides the book. **IIP1bn+** is a `Multi-National Policy` = Yes, whatever
+its date. **Runoff** means `Policy Effective Date` is before 9/1/2026. After that, **1bn+** is
+`Insurance Program` = `Large Market` and **Sub1bn** is everything else, including blank.
+`Arch Segment` isn't used.
 
 **Validations:** `CARRIER_VALIDATIONS.md` only covers Day 5 carriers, so it lists **no** check set
 for France, and the setup command attaches none.
 
 > **Note: differences between otc and pipeui.**
-> - **The file is split** into Runoff / Sub1bn / 1bn+ under new names. otc writes one file.
+> - **Taxes and sublimits come from Policy Query** (since 2026-12-03), not the Looker. Each
+>   transaction gets its own Policy Query row (`External ID` = `NETSUITE_TRANSACTION_ID`) when that
+>   row's `PREMIUM` ties to `Total Bound Premium`. Endorsements and cancellations aren't in Policy
+>   Query, so they get the policy's row with a premium, and each tax is scaled by
+>   `Total Bound Premium` ÷ `PREMIUM`. Checked against every October 2026 EU send: the only
+>   differences were hand edits (Sweden 10057672, Slovenia).
+> - **Sublimit check.** Setup attaches `allianz_sublimits_within_aggregate_limit`: each sublimit must
+>   be no more than `Aggregate Total Limit`. A $0 transaction passes.
+> - **The file is split** into Runoff / Sub1bn / 1bn+ / IIP1bn+ under new names. otc writes one file.
 > - **French tax.** pipeui fills France's own tax: on a row where every tax column is 0 and the
 >   premium is not 0, `FR Tax Amount` = 9% × `Total Bound Premium`, rounded to the cent. Its notes
 >   say the sends were filled that way by hand: all 7 September 2026 rows, and 2 of 3 August 2026

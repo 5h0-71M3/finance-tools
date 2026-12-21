@@ -453,3 +453,36 @@ Don't mistake either one for the Day 10 deliverable:
 
 **No automated checks.** There's no Zurich validation class and no record-level QA. The control file
 and the Master `Tie Out` sheet are the checks.
+
+
+# Running it in pipeui
+
+Three reports in pipeui (Day 10), built from otc's `ZurichBDX` / `ZurichBDXPremiumFile` /
+`ZurichBDXCrimeFile` on 2026-12-09. All three gate on the **MPL** Masterfile (the `MPL Master`
+report, its `Master` sheet): Zurich Quota Share > 0 and Policy Subsidiary Coalition, Inc.
+
+Set them up once with `uv run finance-tools allianz-intl-bdx setup --country zurich --country
+zurich-premium --country zurich-crime`. Each month:
+
+1. Download the AC export (search 6188), the Looker Premium (3064) and Crime (3063) reports and the
+   STM Transaction Report into Downloads. Load the month's `Masterfile-MPL-…xlsx` into `MPL Master`.
+2. Run `uv run finance-tools allianz-intl-bdx zurich-crime`. The Crime report repeats its transaction ID
+   once per coverage line, so this writes `Zurich Crime Premium <date>.csv`, keyed on Looker's row
+   number (`Crime Row`), which pipeui loads as `Zurich Crime Premium`.
+3. Build each report: **Data → `Zurich AC` / `Exec Risks Zurich Premium Report` / `Zurich Crime
+   Premium` → Outputs → Build output files**.
+
+| Report | Steps | Files (internal / Zurich's copy) |
+|---|---|---|
+| `Zurich AC` | `zurich_master_gate` → `zurich_ac_surcharge` (a Surcharge row per transaction with a surcharge, Policy Number order, soft-delete relabel) | `Zurich Account Current File - <M>.<YYYY> (internal).xlsx` / `….xlsx` (15 columns, identical) |
+| `Exec Risks Zurich Premium Report` | STM Transaction Report joined on the NetSuite transaction ID (`Txn Internal ID`), the MPL Master on that → `zurich_premium_master_gate` → `zurich_premium_columns` (Direct Commission 0.30, name without its UUID, Zurich-style relabels) | `ZurichPremiumDataFileResults<M><YYYY> - Premium (internal).xlsx` (93) / `… - Premium.xlsx` (90) |
+| `Zurich Crime Premium` | the same joins → `zurich_crime_master_gate` | `… - Crime (internal).xlsx` (10) / `… - Crime.xlsx` (7) |
+
+Zurich's copy leaves out `Policy Issued Date Date`, `Transaction Creation Date Date` and Looker's
+`Transaction ID`, and puts the NetSuite transaction ID under `Transaction ID` (a rename on that
+output). pipeui writes Premium and Crime as separate files. The sent workbook has them as two sheets
+(`Premium`, `Crime`), so copy them into one workbook before sending.
+
+> **Parity (October 2026).** The AC (both copies) and Crime (both copies) match every cell of the
+> send. Premium matches otc's output exactly. The send also filled `High Limit` by hand on 14
+> Crime-only policies (otc leaves it blank) and changed one PLIGA cell in Zurich's copy.

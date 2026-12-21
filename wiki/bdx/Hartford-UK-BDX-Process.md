@@ -299,3 +299,29 @@ this report. It's a **separate file**, not an input to the BDX: otc never reads 
 - **Industry / employee / package-key columns.** The Hartford UK file doesn't carry
   `Employee Count`, `Attachment Point` or `Package Keys`, and the script doesn't look them up. If
   Hartford ever asks for them, that's new work, not a missed step.
+
+
+# Running it in pipeui
+
+Report in pipeui: **`Hartford UK AC`** (Day 10), built from otc's `HartfordUKBDX` on 2026-12-09.
+Set it up once with `uv run finance-tools allianz-intl-bdx setup --country hartford` (re-runnable; it
+only changes what's missing). Each month: download the exports into Downloads (pipeui's watch folder
+loads them), load the month's Cyber Masterfile (the `Master` report), then **Data → Hartford UK AC → Outputs → Build output files**.
+`uv run finance-tools allianz-intl-bdx check --month <YYYY-MM> --country hartford` builds the same files
+and diffs them with what was sent.
+
+**Inputs:** the NetSuite export (search 9108) and the Master, joined raw on `Internal ID`.
+
+**Steps** (function set `Hartford UK BDX`): `hartford_master_gate` (Hartford Quota Share > 0, Policy
+Subsidiary Coalition Risk Solutions Ltd., else the agency's) → `allianz_intl_relabel` (soft delete →
+Cancellation - Flat / Endorsement) → `hartford_fill_limits` (otc's limit list, blank → 0, TBP's sign) →
+`hartford_layer_book` (`Excess Layer` > 0 → Excess, else Primary) → `carrier_ac_formats`.
+
+**Outputs:** `HartFordUKAccountCurrentResults-<Month> <YYYY> (Primary).xlsx`, `… (Excess).xlsx` (79
+columns each) and `Hartford UK Control - <YYYY-MM>.csv` (sum of Hartford Bound Premium).
+
+> **Parity.** October 2026: every cell matches otc's output, and the split matches the two sent files.
+> November 2026 (built by hand from the raw exports): rows match. The November send left 21 `soft
+> delete` descriptions as they were (pipeui and otc write Cancellation - Flat), added a
+> `Perc Price Increase Renewals` column, and named the files `HartfordUK…-November 2026 - Primary.xlsx`
+> / `- Excess (1).xlsx`. The sent Primary file also has a hand-typed totals row with no Internal ID.

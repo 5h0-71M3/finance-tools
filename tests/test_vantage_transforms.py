@@ -26,7 +26,7 @@ def test_relabel_soft_deletes_and_binder_edits_only():
     })
     out = T.vantage_relabel_transactions(df)
     assert list(out["Transaction Description"]) == [
-        "Cancellation - Flat", "Endorsement", "Cancellation - Flat", "Reinstatement", "Endorsement"]
+        "Endorsement", "Endorsement", "Cancellation - Flat", "Reinstatement", "Endorsement"]
     assert list(out["Transaction Type"]) == ["Renewal"] * 5
 
 
@@ -39,8 +39,20 @@ def test_limits_scaled_to_quota_share_blank_as_zero_sign_kept():
     })
     out = T.vantage_apply_limits(df)
     assert list(out["Network and Information Security"]) == [50000.0, 0.0, -12500.0, 50.0, 0.0]
-    assert list(out["Per Event Limit"]) == [100000.0, 0.0, 0.0, 0.05, 10.0]
+    assert list(out["Per Event Limit"]) == [100000.0, 0.0, 0.0, 0.0, 10.0]
+    assert out["Per Event Limit"].dtype == "int64"
+    assert out["Network and Information Security"].dtype == "int64"
     assert list(out["Insured Name"]) == ["a", "b", "c", "d", "e"]
+
+
+def test_limits_cut_to_whole_numbers_toward_zero_as_otc():
+    df = _rows(**{
+        "Vantage Quota Share %": ["5.00%", "5.00%"],
+        "Funds Transfer Fraud": ["6250", "-6250"],
+    })
+    out = T.vantage_apply_limits(df)
+    assert list(out["Funds Transfer Fraud"]) == [312, -312]
+    assert out["Funds Transfer Fraud"].dtype == "int64"
 
 
 def test_module_is_the_full_policy_suffix_or_zero():

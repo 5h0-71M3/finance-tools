@@ -163,7 +163,13 @@ Or set them up with the commands. Do this once, with PipeUI running, in a **seco
 Each command can safely be run again: anything that's already set up is skipped.
 
 1. Download the month's exports into `~/Downloads`. You need at least Endorsements, the STM
-   Limits Report and the MPL Premium Breakdown. Load the Masterfile from Google Drive, not a
+   Limits Report, the MPL Premium Breakdown and, for Allianz US, the Looker `Kentucky Taxes` (DHD-910,
+   downloaded **without row numbers**). Then make the two lists finance-tools builds from other files:
+   ```text
+   uv run finance-tools allianz-us-bdx expo-bookroll       # Expo Renewal Book Analysis sheet → Allianz Expo Bookroll <date>.csv
+   uv run finance-tools allianz-intl-bdx customer-type     # Looker "Allianz UK - Customer Type" → Allianz UK Customer Type <date>.csv
+   uv run finance-tools allianz-intl-bdx zurich-crime      # Looker "Exec Risks Zurich Crime Premium Report" → Zurich Crime Premium <date>.csv
+   ``` Load the Masterfile from Google Drive, not a
    copy in Downloads, because those can be out of date.
 2. Register the input reports. Do a dry run first:
    ```text
@@ -183,10 +189,21 @@ Each command can safely be run again: anything that's already set up is skipped.
    ```text
    uv run finance-tools pipeui-register-bdx -n "Allianz AUS AC" -n "Allianz Germany AC" \
      -n "Allianz Denmark AC" -n "Allianz France AC" -n "Allianz Sweden AC" \
-     -n "Allianz UK Branch of GmbH AC" -n "Germany report for Allianz" -n "HDI AUS AC"
+     -n "Allianz UK Branch of GmbH AC" -n "Policy Query" -n "HDI AUS AC" \
+     -n "Allianz UK AC" -n "Allianz UK Customer Type"
+   uv run finance-tools pipeui-register-bdx -n "Kentucky Taxes" -n "Allianz Expo Bookroll"   # Allianz US
+   uv run finance-tools pipeui-register-bdx -n "Hartford UK AC" -n "HDI Canada AC" -n "Chaucer AC" \
+     -n "MSIG US AC" -n "Fortegra AC" -n "Zurich AC" -n "Exec Risks Zurich Premium Report" \
+     -n "Zurich Crime Premium" -n "MPL Master"                                                 # Day 10 (otc carriers)
    ```
-   The split also reads `Arch Segment` from the Masterfile. Until the Masterfile has that column,
-   it comes from the PolicyList, so load a PolicyList export that has it.
+   The Day 10 carriers ported from otc (Hartford UK, HDI Canada, Chaucer, MSIG US, Fortegra, Zurich)
+   are `allianz-intl-bdx` countries too: `--country hartford`, `hdi-can`, `chaucer`, `msig-us`,
+   `fortegra`, `zurich`, `zurich-premium`, `zurich-crime`. Zurich gates on the **MPL** Masterfile
+   (`MPL Master`, its `Master` sheet), so load that each month as well. The first load of the Zurich
+   Premium Looker export asks you to confirm one new column (Looker's unnamed row numbers).
+   The split reads `Insurance Program` and `Multi-National Policy` from the Masterfile. Where the
+   Masterfile doesn't have them, `Insurance Program` comes from the Account Current itself, then
+   from the PolicyList, and `Multi-National Policy` from the PolicyList.
 
 From then on, the watch folder loads new exports into PipeUI on its own. You don't need to
 click Ingest.
@@ -203,21 +220,34 @@ In the browser, go to **Data → (report) → Outputs → Build output files**:
 | Allianz Australia (UK format)  | Day 5 | `Allianz AUS AC (UK format)` |
 | Allianz Germany     | Day 5  | `Allianz Germany AC`                 |
 | Allianz Denmark     | Day 5  | `Allianz Denmark AC`                 |
+| Allianz UK          | Day 5  | `Allianz UK AC`                      |
 | Allianz France      | Day 10 | `Allianz France AC`                  |
 | Allianz Sweden      | Day 10 | `Allianz Sweden AC`                  |
 | Allianz UK Branch of GmbH | Day 10 | `Allianz UK Branch of GmbH AC` |
 | HDI Australia (AUS format) | Day 10 | `HDI AUS AC`                |
 | HDI Australia (Canada format) | Day 10 | `HDI AUS AC (Canada format)` (once its NetSuite search exists) |
 
-Each Allianz international report writes the "New Allianz" split, one file per book:
-- **Runoff:** policies effective before 9/1/2026.
-- **Sub1bn:** later policies whose Arch Segment isn't Large Market. Australia names this file **Non-LM**.
-- **1bn+:** later Large Market policies. Australia names this file **LM**.
+Each Allianz international report writes the "New Allianz" split, one file per book. The first
+rule that fits a policy decides its file:
+1. **IIP1bn+:** Multi-National policies (`Multi-National Policy` = Yes), whatever their date.
+2. **Runoff:** policies effective before 9/1/2026.
+3. **1bn+:** later policies whose `Insurance Program` is Large Market. Australia names this file **LM**.
+4. **Sub1bn:** everything else. Australia uses the same names (it used Non-LM / LM until Nov 2026).
+
+Allianz UK writes each book twice, **Primary** and **Excess** (`Excess Layer` > 0): eight files,
+`Allianz_UK_AccountCurrentResults - <M>.<YYYY> - Primary - Runoff.xlsx` … `- Excess - IIP1bn+.xlsx`.
+Its 1bn+ / IIP1bn+ files are usually empty: move them to `NA/` (the Day checks list them).
+
+`Arch Segment` isn't used. Allianz US is split separately: Runoff before 7/13/2026, then Admitted /
+Non-Admitted on `Market`, Multi-National from the Masterfile. Its files keep the October 2026 headers.
 
 Each report also writes an `Allianz <country> Control - <YYYY-MM>.csv` control file. Download
 these exports before building:
 - the country's NetSuite Account Current;
-- for Germany, Denmark, France, Sweden and the UK Branch, the Looker `Germany report for Allianz (incl. Premium)`.
+- for Germany, Denmark, France, Sweden and the UK Branch, the Snowflake `Policy Query` (taxes and the
+  two sublimits; it replaced the Looker `Germany report for Allianz` on 2026-12-03). Endorsements and
+  cancellations take the policy's taxes scaled to their premium. `SL Tax Amount` (Slovenia) is blank
+  because Policy Query doesn't have it. These reports also run `allianz_sublimits_within_aggregate_limit`.
 
 HDI Australia isn't split. Each format writes one CSV, `Coalition - HDI Australia - <Month> <YYYY> BDX Report.csv`
 (and `... (Canada Format) ...`), plus an `HDI <format> Control - <YYYY-MM>.csv`. The AUS-format build
@@ -237,6 +267,14 @@ uv run finance-tools allianz-intl-bdx check --month 2026-10 --country deu
 uv run finance-tools allianz-intl-bdx transactions --month 2026-08   # Internal IDs only, with that month's Masterfile
 ```
 `transactions` checks a past month without changing the Master loaded in PipeUI.
+
+Then check the whole Day folder once the files are on Drive:
+```text
+uv run finance-tools bdx-checks --month 2026-11 --day 5
+```
+It lists each deliverable (and the empty ones to move to `NA/`), the tie-out to the Masterfile, and
+the tax checks. An Allianz US row whose count is off only by $0 Master lines reads "ties: the missing
+lines are $0": the build drops $0 `endorsement_replacement` rows.
 
 ### If a build feels slow
 After **Run** or **Build file** in the Report Builder, open **Took …s** under the buttons. It lists

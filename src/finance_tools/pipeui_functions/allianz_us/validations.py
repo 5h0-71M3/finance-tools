@@ -29,6 +29,8 @@ Column bindings (function param -> report column) for the full Allianz US set:
   carrier_commission_to_coalition -> "Allianz $ Commission To Coalition"
   base_limit                      -> "Aggregate Total Limit"
 """
+from __future__ import annotations
+
 import pandas as pd
 
 

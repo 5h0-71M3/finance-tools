@@ -139,6 +139,7 @@ class PipeuiClient:
                 "primary_key": spec.primary_key,
                 "ingestion_method": spec.ingestion_method,
                 "pattern": spec.pattern,
+                **({"sheet_name": spec.sheet_name} if spec.sheet_name else {}),
             },
             timeout=self.timeout,
         )

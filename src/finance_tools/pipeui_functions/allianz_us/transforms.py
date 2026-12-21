@@ -12,23 +12,30 @@ Pipeline on the "Allianz US AC" report (NetSuite saved search 6418), in order:
   join  STM Limits              Internal ID = Internal ID                               (raw)
   join  MPL - Premium Breakdown Coalition Policy Number = MPL Policy Number    (transformed)
   join  Allianz US Master       Internal ID = Master Internal ID              (transformed)
+  join  Kentucky Taxes          External ID = KY Transaction ID               (transformed)
+  join  Allianz Expo Bookroll   Coalition Policy Number = Expo Policy Number  (transformed)
   set   "Allianz US BDX"        allianz_master_gate → allianz_relabel_transactions
                                 → allianz_endorsement_package_keys → allianz_apply_limits
-                                → allianz_mpl_cyber_split → allianz_us_book
+                                → allianz_mpl_cyber_split → allianz_us_state_taxes → allianz_us_book
                                 → allianz_us_commission_columns → allianz_bookroll_flags
                                 → allianz_us_formats → allianz_us_column_names
   select_columns                the deliverable's column order, plus ``Book``
 
 The right-hand reports carry their own one-step pipelines (``mpl_premium_by_policy``,
-``allianz_master_columns``) that keep and prefix only the columns the join needs, so nothing
-collides with the Account Current's own column names.
+``allianz_master_columns``, ``kentucky_tax_columns``, ``expo_bookroll_columns``) that keep and
+prefix only the columns the join needs, so nothing collides with the Account Current's own columns.
 
 Rules taken from the hand edits to the Sept 2026 send (not in otc):
 - Multi-National policies (Master tab) go out on their own Multi-National file.
 - Runoff goes out without Broker / MGA Commission %; on the new paper, everything outside the
   Large Market program goes out at MGA Commission 33% without Broker Commission %.
-- Allianz Bookroll is Yes for manuscripted policy versions. The Sept send overrode this by hand
-  on 12 of 36 manuscripted rows; NYFTZ was also typed in by hand.
+- Allianz Bookroll is Yes for policies matched as Expo renewals on the "Expo Renewal Book Analysis"
+  sheet (from Oct 2026; it replaced the manuscripted-policy-version rule, which the Sept send had
+  overridden by hand on 12 of 36 rows). NYFTZ is typed in by hand.
+
+From Oct 2026 Admitted / Multi-National carry State Fee plus the Kentucky tax columns
+(``allianz_us_state_taxes``), and every file spells 'Phishing Sublimit'. The other spellings in
+Allianz's "Proposed Fields 2026.10.30" (``PROPOSED_NAMES``) weren't used in the Oct send, so aren't applied.
 
 The report's Outputs (pipeui: Data → Allianz US AC → Outputs) write one file per ``Book`` plus
 the Day 5 control file; ``finance-tools allianz-us-bdx setup`` configures them.
@@ -43,9 +50,6 @@ LARGE_MARKET_START = pd.Timestamp(2026, 7, 13)
 
 # Master file gate (otc MasterFileTab.as_account_current with AllianzUSBDX.carrier_details).
 US_SUBSIDIARY = "ProForma : GAAP : MGA Consolidation : Coalition, Inc"
-
-# Policy versions Allianz takes onto its bookroll (the Master tab's Policy Version).
-BOOKROLL_POLICY_VERSION_PREFIX = "coalition_manuscripted"
 
 # The new-paper program that keeps its NetSuite commissions; the rest go out at NEW_PAPER_MGA_COMMISSION.
 LARGE_MARKET_PROGRAM = "Large Market"
@@ -89,6 +93,30 @@ STM_QUOTA_SHARED_FIELDS = (
     "Missed Bid", "Corrective Action Plan", "Enhanced Privacy", "Per Event Limit",
     "Data Recovery and Computer Replacement Costs",
 )
+
+# States whose surcharges Coalition passes through to the carrier (the deliverable's State Fee).
+STATE_FEE_STATES = ("FL", "NJ", "WV", "KY")
+# The Master column holding a transaction's state fee. For KY it is surcharge + municipal tax only.
+MASTER_STATE_FEE = "Surcharges Remitted to Carrier (Passthrough)"
+
+# kentucky_tax_columns' columns → the deliverable's Kentucky columns.
+KENTUCKY_COLUMNS = {
+    "KY Jurisdiction": "Kentucky Municipality Jurisdiction Name",
+    "KY Surcharge": "Kentucky Insurance Surcharge (USD)",
+    "KY Municipal Tax": "Kentucky Municipal Tax (USD)",
+    "KY Collection Fee": "Kentucky Collection Fee (USD)",
+}
+
+# Header renames from Allianz's "Proposed Fields 2026.10.30" (old spelling → new). Not applied: the
+# Oct 2026 send kept the old spellings except Phishing (``SENT_NAMES``); the user chose to match it (2026-12-03).
+PROPOSED_NAMES = {
+    "Tria Accepted (Yes / No)": "TRIA Accepted (Yes / No)",
+    "Phising Sublimit": "Phishing Sublimit",
+    "Endorsement Uuid": "Endorsement UUID",
+    "Anyone Claim (Unlimited Reinstatements)": "Any One Claim (Unlimited Reinstatements)",
+}
+SENT_NAMES = {"Phising Sublimit": "Phishing Sublimit"}
+"""The one spelling every Oct 2026 file (Runoff included) changed: NetSuite's 'Phising' → 'Phishing'."""
 
 # Columns otc drops before writing (bdx.py:187-194).
 DROPPED_COLUMNS = (
@@ -192,6 +220,31 @@ def mpl_premium_by_policy(df: pd.DataFrame) -> pd.DataFrame:
     }).reset_index(drop=True)
 
 
+def kentucky_tax_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """Kentucky Taxes (Looker, DHD-910) → one row per transaction keyed ``KY Transaction ID`` (the
+    AC's External ID format, e.g. ``CCP1085365-00-KY-1000-N``), with the jurisdiction and the three
+    amounts. Prefixed so nothing collides with the Endorsements' ``Transaction ID``."""
+    out = pd.DataFrame({
+        "KY Transaction ID": df["Transaction ID Extid"].astype("string"),
+        "KY Jurisdiction": df["Municipality Jurisdiction Name"].astype("string"),
+        "KY Surcharge": _num(df["Kentucky Insurance Surcharge (USD)"]),
+        "KY Municipal Tax": _num(df["Kentucky Municipal Tax (USD)"]),
+        "KY Collection Fee": _num(df["Kentucky Collection Fee (USD)"]),
+    })
+    return out.dropna(subset=["KY Transaction ID"]).drop_duplicates("KY Transaction ID").reset_index(drop=True)
+
+
+def expo_bookroll_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """Allianz Expo Bookroll (``finance-tools allianz-us-bdx expo-bookroll``: the Expo Renewal Book
+    Analysis sheet's matched Expo renewals, one row per Coalition policy) → ``Expo Policy Number``,
+    ``Expo Match Confidence``. Every transaction on a listed policy goes out as Allianz Bookroll."""
+    out = pd.DataFrame({
+        "Expo Policy Number": df["Coalition Policy Number"].astype("string").str.strip(),
+        "Expo Match Confidence": df["Match Confidence"].astype("string"),
+    })
+    return out.dropna(subset=["Expo Policy Number"]).drop_duplicates("Expo Policy Number").reset_index(drop=True)
+
+
 def _master_subsidiary(df: pd.DataFrame) -> pd.Series:
     """The subsidiary the Master gates filter on: ``Policy Subsidiary``, and where that's blank, the
     ``Subsidiary [Agency Customer]`` of the same Internal ID (older Masters without the column: agency)."""
@@ -204,10 +257,10 @@ def _master_subsidiary(df: pd.DataFrame) -> pd.Series:
 
 def allianz_master_columns(df: pd.DataFrame) -> pd.DataFrame:
     """Master tab of the month's Cyber Masterfile → the columns the Allianz US pipeline needs,
-    prefixed: the gate (quota share, subsidiary), the bookroll flag (policy version) and the
-    Multi-National split. It also carries Vantage's and MSIG's quota shares, for those reports' gates
-    (``vantage_master_gate``, ``msig_master_gate``) — this is the Master report's only step, so the
-    join sees nothing else.
+    prefixed: the gate (quota share, subsidiary), the policy version, the state fee and the
+    Multi-National split. It also carries Vantage's, MSIG's and Fortegra's quota shares, for those
+    reports' gates (``vantage_master_gate``, ``msig_master_gate``, ``fortegra_master_gate``) — this is
+    the Master report's only step, so the join sees nothing else.
 
     The report loads with "replace", so it only holds this month's Master. A legacy ``Master Month``
     column (from the old CSV extract) is still honoured — only the newest month is kept, so a
@@ -224,6 +277,8 @@ def allianz_master_columns(df: pd.DataFrame) -> pd.DataFrame:
         "Master Multi-National": df["Multi-National Policy"],
         "Master Vantage Quota Share": _num(df["Vantage Quota Share"]),
         "Master MSIG Quota Share": _num(df["MSIG Quota Share"]),
+        "Master Fortegra Quota Share": _num(df["Fortegra Quota Share"]) if "Fortegra Quota Share" in df.columns else float("nan"),
+        "Master State Fee": _num(df[MASTER_STATE_FEE]) if MASTER_STATE_FEE in df.columns else float("nan"),
     }).dropna(subset=["Master Internal ID"]).drop_duplicates("Master Internal ID").reset_index(drop=True)
 
 
@@ -313,6 +368,37 @@ def allianz_mpl_cyber_split(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def allianz_us_state_taxes(df: pd.DataFrame) -> pd.DataFrame:
+    """``State Fee`` and the four Kentucky columns (Proposed Fields 2026.10.30).
+
+    State Fee is the Master's carrier passthrough on FL / NJ / WV / KY rows. A KY row found in the
+    Kentucky Taxes report uses surcharge + municipal tax + collection fee instead (the passthrough
+    leaves out the collection fee). Other states, and rows without a fee, stay blank: ``bdx-checks``
+    lists fee-state rows left blank, to fill by hand (the Oct 2026 send had 0 on its FL rows).
+    """
+    df = df.copy()
+    nan = pd.Series(float("nan"), index=df.index)
+    for source, target in KENTUCKY_COLUMNS.items():
+        if source == "KY Jurisdiction":
+            df[target] = df[source] if source in df.columns else None
+        else:
+            df[target] = _num(df[source]) if source in df.columns else nan
+
+    state = df["Insured State"].astype("string").str.strip().str.upper().fillna("") \
+        if "Insured State" in df.columns else pd.Series("", index=df.index)
+    in_ky_report = df["KY Transaction ID"].notna() if "KY Transaction ID" in df.columns \
+        else pd.Series(False, index=df.index)
+    ky_total = (df[KENTUCKY_COLUMNS["KY Surcharge"]].fillna(0) + df[KENTUCKY_COLUMNS["KY Municipal Tax"]].fillna(0)
+                + df[KENTUCKY_COLUMNS["KY Collection Fee"]].fillna(0))
+
+    passthrough = _num(df["Master State Fee"]) if "Master State Fee" in df.columns else nan
+    fee_state = state.isin(STATE_FEE_STATES)
+    fee = passthrough.where(fee_state & (passthrough != 0))
+    fee = fee.mask((state == "KY") & in_ky_report, ky_total)
+    df["State Fee"] = fee.round(2)
+    return df
+
+
 def allianz_master_gate(df: pd.DataFrame) -> pd.DataFrame:
     """Keeps only transactions the month's Master tab gives Allianz a share of, on the US subsidiary."""
     on_master = (_num(df["Master Allianz Quota Share"]).fillna(0) > 0) & (df["Master Subsidiary"] == US_SUBSIDIARY)
@@ -347,11 +433,12 @@ def allianz_us_commission_columns(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def allianz_bookroll_flags(df: pd.DataFrame) -> pd.DataFrame:
-    """The new-paper bookroll columns: ``Allianz Bookroll`` Yes on a manuscripted policy version
-    (Master tab); Captive Frontend / FAC Reinsurance 'No'; NYFTZ left blank (filled by hand)."""
+    """The new-paper bookroll columns: ``Allianz Bookroll`` Yes when the policy is a matched Expo
+    renewal (the Allianz Expo Bookroll join), else No; Captive Frontend / FAC Reinsurance 'No';
+    NYFTZ left blank (filled by hand). Without the Expo join every row is No."""
     df = df.copy()
-    version = df["Master Policy Version"] if "Master Policy Version" in df.columns else pd.Series(pd.NA, index=df.index)
-    on_bookroll = version.astype("string").str.lower().str.startswith(BOOKROLL_POLICY_VERSION_PREFIX).fillna(False)
+    on_bookroll = df["Expo Policy Number"].notna() if "Expo Policy Number" in df.columns \
+        else pd.Series(False, index=df.index)
     df["Allianz Bookroll"] = on_bookroll.map({True: "Yes", False: "No"})
     df["NYFTZ"] = pd.NA
     df["Captive Frontend"] = "No"
@@ -376,11 +463,16 @@ def allianz_us_formats(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def allianz_us_column_names(df: pd.DataFrame) -> pd.DataFrame:
-    """otc's column names after the joins: the Account Current's ``Endorsement Label`` becomes
-    ``Endorsement Label_endts`` and the Endorsements copy (``Endorsement Label_1``) takes the plain
-    name; otc's dropped columns go."""
+    """The deliverable's column names after the joins: the Account Current's ``Endorsement Label``
+    becomes ``Endorsement Label_endts`` and the Endorsements copy (``Endorsement Label_1``) takes the
+    plain name; otc's dropped columns go; 'Phising Sublimit' is spelled 'Phishing Sublimit'
+    (``SENT_NAMES``), as on every Oct 2026 file. The other names stay as NetSuite has them."""
     df = df.copy()
     if "Endorsement Label_1" in df.columns:
         df = df.rename(columns={"Endorsement Label": "Endorsement Label_endts"})
         df = df.rename(columns={"Endorsement Label_1": "Endorsement Label"})
-    return df.drop(columns=[c for c in DROPPED_COLUMNS if c in df.columns])
+    df = df.drop(columns=[c for c in DROPPED_COLUMNS if c in df.columns])
+    # A column already under its new name (newer AC exports say 'Phishing Sublimit') wins over the old one.
+    renames = {old: new for old, new in SENT_NAMES.items() if old in df.columns and new not in df.columns}
+    df = df.drop(columns=[old for old, new in SENT_NAMES.items() if old in df.columns and new in df.columns])
+    return df.rename(columns=renames)

@@ -1,6 +1,7 @@
 """Allianz US Day 5 transforms (pipeui_functions/allianz_us/transforms.py) and the split/parity
 helpers (bdx_reports/allianz_us.py)."""
 import json
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -128,11 +129,82 @@ def test_commission_columns_by_book_and_program():
     assert list(out["MGA Commission %"]) == [None, "33.0%", "14.0%", "33.0%"]
 
 
-def test_bookroll_flags():
-    df = _rows(**{"Master Policy Version": ["coalition_manuscripted_2026_v1_0", "v3", None]})
+def test_bookroll_flags_follow_the_expo_list_not_the_policy_version():
+    df = _rows(**{
+        "Expo Policy Number": ["C-1", None, None],
+        "Master Policy Version": ["v3", "coalition_manuscripted_2026_v1_0", None],
+    })
     out = T.allianz_bookroll_flags(df)
-    assert list(out["Allianz Bookroll"]) == ["Yes", "No", "No"]
+    assert list(out["Allianz Bookroll"]) == ["Yes", "No", "No"]  # manuscripted but not Expo → No
     assert set(out["Captive Frontend"]) == {"No"} and set(out["FAC Reinsurance"]) == {"No"}
+
+
+def test_bookroll_flags_without_the_expo_join_are_all_no():
+    out = T.allianz_bookroll_flags(_rows(**{"Master Policy Version": ["coalition_manuscripted_2026_v1_0"]}))
+    assert list(out["Allianz Bookroll"]) == ["No"]
+
+
+def test_expo_bookroll_columns():
+    expo = _rows(**{"Coalition Policy Number": [" C-1 ", "C-1", None], "Match Confidence": ["High", "High", "Review"],
+                    "Match Status": ["Matched - Expo renewal"] * 3})
+    out = T.expo_bookroll_columns(expo)
+    assert list(out.columns) == ["Expo Policy Number", "Expo Match Confidence"]
+    assert list(out["Expo Policy Number"]) == ["C-1"]
+
+
+def _expo_sheet(rows):
+    header = ["AGCS Insured Name", "Coalition Account Name", "Match Status", "Match Confidence",
+              "Renewal / Expiry Date", "AGCS Policy #(s)", "Coalition Policy #(s)"]
+    return pd.DataFrame([["Title (n accounts)"] + [None] * 6, [None] * 7, header] + rows)
+
+
+def test_expo_bookroll_policies_from_the_analysis_workbook(tmp_path):
+    workbook = tmp_path / "Expo Renewal Book Analysis Skill Sheet.xlsx"
+    all_accounts = _expo_sheet([
+        ["A", "A Inc", "Matched - Expo renewal", "High", "2026-08-31", "USF1", "C-AAA-2026, C-BBB-2026"],
+        ["B", "B Inc", "Matched - Expo renewal", "Review", "2026-10-31", "USF2", "C-CCC-2026"],
+        ["C", "C Inc", "In Coalition - not flagged Expo", "High", "2026-10-31", "USF3", "C-DDD-2026"],
+        ["D", "AGCS only - not in Snowflake/Looker", None, None, "2026-07-30", "USF4", None],
+    ])
+    outside = _expo_sheet([
+        ["A", "A Inc", "Matched - Expo renewal", "High", "2027-01-01", "USF1", "C-AAA-2026"],
+        ["E", "E Inc", "Matched - Expo renewal", "Confirmed", "2026-06-30", "USF5", "C-EEE-2026"],
+    ])
+    with pd.ExcelWriter(workbook) as writer:
+        pd.DataFrame([["Summary"]]).to_excel(writer, sheet_name="Summary", header=False, index=False)
+        all_accounts.to_excel(writer, sheet_name="All Accounts", header=False, index=False)
+        outside.to_excel(writer, sheet_name="Outside Window", header=False, index=False)
+    out = A.expo_bookroll_policies(workbook)
+    assert list(out["Coalition Policy Number"]) == ["C-AAA-2026", "C-BBB-2026", "C-CCC-2026", "C-EEE-2026"]
+    assert list(out["Source Sheet"]) == ["All Accounts"] * 3 + ["Outside Window"]
+    assert list(out["Match Confidence"]) == ["High", "High", "Review", "Confirmed"]
+
+
+def test_expo_bookroll_policies_from_the_all_accounts_csv(tmp_path):
+    # the "All Accounts" tab downloaded as CSV: same two title rows, Outside Window from a workbook
+    csv = tmp_path / "Expo Renewal Book Analysis Skill Sheet - All Accounts.csv"
+    _expo_sheet([
+        ["A", "A Inc", "Matched - Expo renewal", "High", "2026-08-31", "USF1", "C-AAA-2026, C-BBB-2026"],
+        ["C", "C Inc", "In Coalition - not flagged Expo", "High", "2026-10-31", "USF3", "C-DDD-2026"],
+    ]).to_csv(csv, header=False, index=False)
+    assert list(A.expo_bookroll_policies(csv)["Coalition Policy Number"]) == ["C-AAA-2026", "C-BBB-2026"]
+
+    workbook = tmp_path / "Expo Renewal Book Analysis Skill Sheet.xlsx"
+    with pd.ExcelWriter(workbook) as writer:
+        _expo_sheet([["E", "E Inc", "Matched - Expo renewal", "Confirmed", "2026-06-30", "USF5", "C-EEE-2026"]]
+                    ).to_excel(writer, sheet_name="Outside Window", header=False, index=False)
+    out = A.expo_bookroll_policies(csv, workbook)
+    assert list(out["Coalition Policy Number"]) == ["C-AAA-2026", "C-BBB-2026", "C-EEE-2026"]
+    assert list(out["Source Sheet"]) == ["All Accounts"] * 2 + ["Outside Window"]
+
+
+def test_expo_file_name_is_claimed_by_its_report_pattern():
+    import re
+    from finance_tools.bdx_reports.manifest import BDX_REPORTS
+
+    spec = next(s for s in BDX_REPORTS if s.name == A.EXPO_REPORT)
+    assert re.fullmatch(spec.pattern, Path(A.EXPO_FILE.format(date="2026-11-06")).stem)
+    assert spec.ingestion_method == "replace"
 
 
 def test_column_names_after_endorsement_join():
@@ -148,7 +220,8 @@ def test_outputs_config_one_file_per_book():
     assert [o["filter_value"] for o in A.OUTPUTS] == list(A.BOOKS)
     assert all(o["filter_column"] == "Book" for o in A.OUTPUTS)
     by_book = {o["name"]: o for o in A.OUTPUTS}
-    assert by_book["Runoff"]["columns"] == list(A.BASE_COLUMNS)
+    assert by_book["Runoff"]["columns"] == list(A.RUNOFF_COLUMNS)
+    assert by_book["Admitted"]["columns"] == list(A.BOOK_COLUMNS["Admitted"])
     assert "NYFTZ" in by_book["Admitted"]["columns"] and "NYFTZ" not in by_book["Non-Admitted"]["columns"]
     assert by_book["Multi-National"]["format"] == "xlsx"
     for book, out in by_book.items():  # pipeui fills the template to the sent file's name
@@ -228,3 +301,127 @@ def test_renamed_reports_are_found_by_their_file_pattern():
     ]
     assert A._report_for(sources, A.MASTER_REPORT, A.MASTER_SAMPLE)["source_id"] == "m"
     assert A._report_for(sources, A.AC_REPORT, A.AC_SAMPLE)["source_id"] == "a"
+
+
+# ── the Oct 2026 send's layout ───────────────────────────────────────────────────────────────
+
+# The Oct 2026 send took the Proposed Fields' new columns but kept the old spellings, except Phishing.
+OCT_NAMES = ["Tria Accepted (Yes / No)", "Phishing Sublimit", "Endorsement Uuid",
+             "Anyone Claim (Unlimited Reinstatements)"]
+PROPOSED_ADMITTED_TAIL = ["Allianz Bookroll", "NYFTZ", "Captive Frontend", "FAC Reinsurance", "State Fee",
+                          "Kentucky Municipality Jurisdiction Name", "Kentucky Insurance Surcharge (USD)",
+                          "Kentucky Municipal Tax (USD)", "Kentucky Collection Fee (USD)"]
+
+
+def test_book_columns_follow_the_october_send():
+    admitted, non_admitted = A.BOOK_COLUMNS["Admitted"], A.BOOK_COLUMNS["Non-Admitted"]
+    assert len(admitted) == 151 and len(non_admitted) == 145
+    assert list(admitted[-9:]) == PROPOSED_ADMITTED_TAIL
+    assert list(non_admitted[-3:]) == ["Allianz Bookroll", "Captive Frontend", "FAC Reinsurance"]
+    assert A.BOOK_COLUMNS["Multi-National"] == admitted
+    for book in A.BOOK_COLUMNS:
+        assert all(name in A.BOOK_COLUMNS[book] for name in OCT_NAMES), book
+        assert "Phising Sublimit" not in A.BOOK_COLUMNS[book]
+        assert not {"TRIA Accepted (Yes / No)", "Endorsement UUID"} & set(A.BOOK_COLUMNS[book]), book
+    assert admitted.index("Tria Accepted (Yes / No)") == 32  # column AG
+    assert admitted.index("Anyone Claim (Unlimited Reinstatements)") == 129  # column DZ
+
+
+def test_runoff_columns_as_the_october_send():
+    runoff = A.BOOK_COLUMNS["Runoff"]
+    assert len(runoff) == 142 and runoff[-1] == "Allianz Net Cyber Premium"
+    assert not set(A.STATE_TAX_COLUMNS) & set(runoff)
+    assert set(runoff) <= set(A.PIPELINE_COLUMNS)
+
+
+def test_column_names_only_fix_phishing():
+    df = _rows(**{"Tria Accepted (Yes / No)": ["Yes"], "Phising Sublimit": [1], "Endorsement Uuid": ["u"],
+                  "Anyone Claim (Unlimited Reinstatements)": [2]})
+    assert list(T.allianz_us_column_names(df).columns) == OCT_NAMES
+
+
+def test_column_names_keep_a_column_already_spelled_the_new_way():
+    df = _rows(**{"Phishing Sublimit": [5], "Phising Sublimit": [None]})
+    out = T.allianz_us_column_names(df)
+    assert list(out.columns) == ["Phishing Sublimit"] and out["Phishing Sublimit"].iloc[0] == 5
+
+
+def test_kentucky_tax_columns_from_the_looker_export():
+    ky = _rows(**{
+        "Transaction ID": ["CCP1-00", "CCP1-00"],
+        "Transaction ID Extid": ["CCP1-00-KY-1000-N", "CCP1-00-KY-1001-E"],
+        "Municipality Jurisdiction Name": ["SOMERSET", "SOMERSET"],
+        "Kentucky Insurance Surcharge (USD)": ["$17.59", "-$1.00"],
+        "Kentucky Municipal Tax (USD)": ["$1,058.62", "$0.00"],
+        "Kentucky Collection Fee (USD)": ["$8.79", None],
+    })
+    out = T.kentucky_tax_columns(ky)
+    assert list(out.columns) == ["KY Transaction ID", "KY Jurisdiction", "KY Surcharge", "KY Municipal Tax",
+                                 "KY Collection Fee"]
+    assert list(out["KY Municipal Tax"]) == [1058.62, 0.0]
+    assert out["KY Surcharge"].iloc[1] == -1.0 and pd.isna(out["KY Collection Fee"].iloc[1])
+
+
+def test_state_fee_and_kentucky_columns():
+    df = _rows(**{
+        "Insured State": ["KY", "KY", "FL", "NJ", "CA", "WV"],
+        "Master State Fee": [35.38, 66.30, 12.5, 0.0, 99.0, None],
+        "KY Transaction ID": ["T1", None, None, None, None, None],
+        "KY Jurisdiction": ["SOMERSET", None, None, None, None, None],
+        "KY Surcharge": [6.50, None, None, None, None, None],
+        "KY Municipal Tax": [28.88, None, None, None, None, None],
+        "KY Collection Fee": [4.33, None, None, None, None, None],
+    })
+    out = T.allianz_us_state_taxes(df)
+    fee = list(out["State Fee"])
+    assert fee[0] == 39.71  # KY in the report: surcharge + municipal tax + collection fee
+    assert fee[1] == 66.30  # KY not in the report: the Master passthrough
+    assert fee[2] == 12.5
+    assert all(pd.isna(v) for v in fee[3:])  # no fee, not a fee state, blank passthrough
+    assert out["Kentucky Municipality Jurisdiction Name"].iloc[0] == "SOMERSET"
+    assert out["Kentucky Collection Fee (USD)"].iloc[0] == 4.33
+    assert out["Kentucky Insurance Surcharge (USD)"].iloc[1:].isna().all()
+
+
+def test_state_taxes_without_the_kentucky_join():
+    out = T.allianz_us_state_taxes(_rows(**{"Insured State": ["NJ"], "Master State Fee": [3.0]}))
+    assert out["State Fee"].iloc[0] == 3.0
+    assert all(c in out.columns for c in A.STATE_TAX_COLUMNS)
+
+
+def test_master_columns_carry_the_state_fee():
+    master = _rows(**{
+        "Internal ID": [1], "Allianz Quota Share": [0.2], "Subsidiary [Agency Customer]": [T.US_SUBSIDIARY],
+        "Policy Version": ["v3"], "Multi-National Policy": ["No"], "Vantage Quota Share": [0.0],
+        "MSIG Quota Share": [0.0], "Surcharges Remitted to Carrier (Passthrough)": ["$1,035.38"],
+    })
+    assert T.allianz_master_columns(master)["Master State Fee"].iloc[0] == 1035.38
+    assert pd.isna(T.allianz_master_columns(master.drop(columns=T.MASTER_STATE_FEE))["Master State Fee"].iloc[0])
+
+
+def test_kentucky_report_pattern_matches_the_draft_export_name():
+    import re
+    from finance_tools.bdx_reports.manifest import BDX_REPORTS
+
+    spec = next(s for s in BDX_REPORTS if s.name == A.KENTUCKY_REPORT)
+    assert re.fullmatch(spec.pattern, "[DHD-910; Draft] Kentucky Taxes 2026-11-06T1022")
+    assert re.fullmatch(spec.pattern, "Kentucky Taxes 2026-11-06T1022")
+
+
+def test_joins_are_moved_ahead_of_the_set():
+    class Client:
+        def __init__(self, steps):
+            self.steps, self.order = steps, None
+
+        def pipeline(self, source_id):
+            return self.steps
+
+        def reorder(self, source_id, step_ids):
+            self.order = step_ids
+
+    steps = [{"builtin_type": "join", "step_id": "j1"}, {"set_name": "Allianz US BDX", "source_function_map_id": "s"},
+             {"builtin_type": "join", "step_id": "j2"}, {"builtin_type": "select_columns", "step_id": "sel"}]
+    client = Client(steps)
+    assert A._joins_first(client, "ac") and client.order == ["j1", "j2", "s", "sel"]
+    already = Client([steps[0], steps[2], steps[1], steps[3]])
+    assert not A._joins_first(already, "ac") and already.order is None

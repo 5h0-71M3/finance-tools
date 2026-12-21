@@ -452,3 +452,34 @@ it.
 - **`MPL Total Limit 100%`** isn't cleaned or sign-aligned like the other limits, and it decides the
   sign of `Total MPL Premium` (step 6d). A reversal whose MPL limit came in positive would get a
   positive MPL premium.
+
+
+# Running it in pipeui
+
+Report in pipeui: **`Fortegra AC`** (Day 10), built from otc's `FortegraBDX` on 2026-12-09.
+Set it up once with `uv run finance-tools allianz-intl-bdx setup --country fortegra` (re-runnable; it
+only changes what's missing). Each month: download the exports into Downloads (pipeui's watch folder
+loads them), load the month's Cyber Masterfile (the `Master` report), then **Data → Fortegra AC → Outputs → Build output files**.
+`uv run finance-tools allianz-intl-bdx check --month <YYYY-MM> --country fortegra` builds the same files
+and diffs them with what was sent.
+
+**Inputs:** the NetSuite export (search 6282, ~290k rows), the Master's **transformed** output
+(`Master *`, on `Internal ID`), STM Limits (`Lim *`, on `Internal ID`) and `MPL - Premium Breakdown`
+(look 3551, `MPL *`, on `Coalition Policy Number`). The export is too big for a Python step in
+pipeui's 30-second limit, so a SQL filter (`Master Fortegra Quota Share` > 0) cuts it to the month
+first.
+
+**Steps** (function set `Fortegra US BDX`): `fortegra_master_gate` (US subsidiary; drops the `Master *`
+columns) → `fortegra_premiums` (binder edits, soft deletes → Endorsement, DELETED IDs lose their UUID,
+MPL / Cyber split and net premiums, LOB Code, limits plus `Fortegra <limit>` × share) →
+`carrier_ac_formats`.
+
+**Outputs:** `FortegraAccountCurrent - <Month> - <YYYY>.<MM>.xlsx` (169 columns) and
+`Fortegra US Control - <YYYY-MM>.csv`.
+
+> **Parity.** October 2026: every cell of 6,778 rows × 169 columns matches otc. The send differs on
+> 5 MPL premiums typed in by hand. November 2026: 5,848 rows match. 6 MPL premiums differ: the send
+> used a hand MPL pull, and MPL - Premium Breakdown had no premium for those policies.
+> - otc dropped a DELETED ID's pieces by position, which cut the policy number of a
+>   `C-…-CEPSME-2026-DELETED-<uuid>-…` ID. pipeui drops only the UUID, as the November send did.
+> - A policy listed twice in MPL - Premium Breakdown gets no MPL premium. otc takes its last row.
