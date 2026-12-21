@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Virtual environments
+.venv/
+venv/
+
+# pipeui (machine-specific config + local database)
+pipeui.config.json
+pipeui.db
+
+# finance-tools folder paths (machine-specific; see finance_tools.config.example.json)
+finance_tools.config.json
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
+
+pipeui.db.bak
+
+# dated pipeui.db backups (real data; never commit)
+pipeui.db.*.bak

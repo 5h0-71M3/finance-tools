@@ -1,0 +1,8 @@
+# Our wording for PipeUI's ⓘ explainers. Only the entries we've changed go here; everything
+# else keeps PipeUI's default text (pipeui/src/pipeui/frontend/help.yaml).
+#
+# Edit it in PipeUI under Settings → Advanced → Explainer text, which checks the keys before
+# saving. Example:
+#
+# fields:
+#   reports_list: Our wording for the reports list.
